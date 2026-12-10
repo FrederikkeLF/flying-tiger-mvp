@@ -20,6 +20,12 @@ from infrastructure.acl.product_tool_translator import ProductToolTranslator
 # Importerer Application Service til regelbaseret domænevalidering
 from application.validate_product_data import ValidateProductData
 
+# Importerer Application Service til anomalivurdering
+from application.assess_product_anomaly import AssessProductAnomaly
+
+# Importerer den konkrete ML-adapter
+from infrastructure.ml.isolation_forest_adapter import IsolationForestAdapter
+
 # Initialiserer API-applikationen med navn, beskrivelse og versionsnummer
 app = FastAPI(
     title="Flying Tiger - Product Data Quality",
@@ -31,6 +37,15 @@ app = FastAPI(
 # Repositoryet deles mellem API'ets endpoints,
 # så produktindsendelser kan gemmes og hentes igen.
 repository = InMemorySubmissionRepository()
+
+# Initialiserer ML-adapteren med den trænede Isolation Forest-model
+anomaly_detection_service = IsolationForestAdapter()
+
+# Tilknytter Repository og ML-adapter gennem Dependency Injection
+assess_product_anomaly_service = AssessProductAnomaly(
+    repository,
+    anomaly_detection_service
+)
 
 # Tilknytter repository til vores Application Service
 # gennem Dependency Injection.
@@ -203,3 +218,38 @@ def validate_submission(
 
     # Returnerer den opdaterede produktindsendelse
     return SubmissionResponse.from_domain(submission)
+
+# Endpoint til ML-baseret anomalivurdering.
+# Kun regelbaseret validerede produktindsendelser
+# må gennemgå anomalivurderingen.
+@app.post(
+    "/submissions/{submission_id}/assess-anomaly",
+    response_model=SubmissionResponse
+)
+def assess_submission_anomaly(
+    submission_id: str
+) -> SubmissionResponse:
+
+    try:
+
+        # Aktiverer vores Application Service
+        submission = assess_product_anomaly_service.execute(
+            submission_id
+        )
+
+        # Konverterer domæneobjektet til API'ets response-model
+        return SubmissionResponse.from_domain(submission)
+
+    # Håndterer ukendte produktindsendelser
+    except LookupError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        )
+
+    # Håndterer ugyldige statusskift og forretningsregler
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
