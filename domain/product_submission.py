@@ -9,6 +9,9 @@ from domain.submission_status import SubmissionStatus
 # Importerer domæneservicen til validering af produktdata
 from domain.validation_service import ValidationService
 
+# Importerer DomainEvent til registrering af domænehændelser
+from domain.domain_events import DomainEvent
+
 # ProductSubmission fungerer som Aggregate Root i vores
 # Bounded Context: Product Data Quality.
 #
@@ -43,6 +46,13 @@ class ProductSubmission:
         # og forhindrer godkendelse af ukontrollerede produktdata
         self._validation_completed = False
 
+                # Indeholder domænehændelser, som aggregatet har registreret,
+        # men som endnu ikke er videreformidlet til andre komponenter
+        self._events: list[DomainEvent] = []
+
+        # Registrerer, at en ny produktindsendelse er modtaget
+        self._record_event("ProductDataReceived")
+
     # Gør status tilgængelig uden at tillade direkte
     # tildeling gennem den offentlige property.
     # Statusændringer skal senere ske via domænemetoder.
@@ -66,9 +76,8 @@ class ProductSubmission:
         # Registrerer tidspunktet for statusændringen
         self.updated_at = datetime.now(timezone.utc)
 
-            # Kontrollerer produktdata mod domænets forretningsregler.
-    # Valideringen må kun udføres, når indsendelsen
-    # befinder sig i status VALIDATING.
+            # Kontrollerer produktdata mod domænets forretningsregler
+    # og registrerer de relevante domænehændelser.
     def validate(self) -> None:
 
         # Sikrer, at valideringen sker i korrekt procesrækkefølge
@@ -77,20 +86,33 @@ class ProductSubmission:
                 "Indsendelsen skal være under validering."
             )
 
-        # Anvender vores Domain Service til at kontrollere
-        # produktdata og gemmer de identificerede fejl
+        # Forhindrer gentagen regelbaseret validering
+        if self._validation_completed:
+            raise ValueError(
+                "Valideringen er allerede gennemført."
+            )
+
+        # Anvender vores Domain Service til kvalitetssikring
         self._validation_errors = ValidationService.validate(
             self._product_data
-        )        # Registrerer, at den regelbaserede kontrol er gennemført
+        )
+
+        # Registrerer, at valideringen er gennemført
         self._validation_completed = True
 
-        # Indsendelser med valideringsfejl sendes
-        # til manuel gennemgang
+        # Registrerer hændelsen for afsluttet validering
+        self._record_event("ProductDataValidated")
+
+        # Indsendelser med valideringsfejl kræver
+        # manuel gennemgang
         if self._validation_errors:
             self._status = SubmissionStatus.PENDING_REVIEW
 
-        # Fejlfrie indsendelser forbliver i VALIDATING,
-        # indtil den kommende ML-vurdering er gennemført
+            # Registrerer de relevante domænehændelser
+            self._record_event("ValidationFailed")
+            self._record_event("ManualReviewRequested")
+
+        # Fejlfrie indsendelser afventer anomalivurdering
 
         # Registrerer tidspunktet for behandlingen
         self.updated_at = datetime.now(timezone.utc)
@@ -109,10 +131,13 @@ class ProductSubmission:
         # Ændrer indsendelsens status til afvist
         self._status = SubmissionStatus.REJECTED
 
+                # Registrerer, at produktindsendelsen er afvist
+        self._record_event("ProductDataRejected")
+
         # Registrerer tidspunktet for afvisningen
         self.updated_at = datetime.now(timezone.utc)
 
-            # Behandler resultatet fra den kommende ML-model.
+         # Behandler resultatet fra ML-modellens anomalivurdering.
     # Aggregatet afgør, om indsendelsen kan godkendes
     # automatisk eller kræver manuel gennemgang.
     def assess_anomaly(
@@ -137,14 +162,24 @@ class ProductSubmission:
         # Gemmer resultatet fra anomalivurderingen
         self._anomaly_score = anomaly_score
 
+        # Registrerer, at anomalivurderingen er gennemført
+        self._record_event("AnomalyAssessmentCompleted")
+
         # Anomalier kræver manuel gennemgang
         if is_anomaly:
             self._status = SubmissionStatus.PENDING_REVIEW
+
+            # Registrerer anomali og behov for manuel gennemgang
+            self._record_event("AnomalyDetected")
+            self._record_event("ManualReviewRequested")
 
         # Fejlfrie data uden identificerede anomalier
         # godkendes automatisk
         else:
             self._status = SubmissionStatus.APPROVED
+
+            # Registrerer den automatiske godkendelse
+            self._record_event("ProductDataApproved")
 
         # Registrerer tidspunktet for behandlingen
         self.updated_at = datetime.now(timezone.utc)
@@ -176,6 +211,9 @@ class ProductSubmission:
         # Godkender produktindsendelsen
         self._status = SubmissionStatus.APPROVED
 
+                # Registrerer, at produktdata er godkendt manuelt
+        self._record_event("ProductDataApproved")
+
         # Registrerer tidspunktet for godkendelsen
         self.updated_at = datetime.now(timezone.utc)
 
@@ -192,6 +230,9 @@ class ProductSubmission:
 
         # Ændrer indsendelsens status til publiceret
         self._status = SubmissionStatus.PUBLISHED
+
+                # Registrerer, at godkendte produktdata er publiceret
+        self._record_event("ProductDataPublished")
 
         # Registrerer tidspunktet for publiceringen
         self.updated_at = datetime.now(timezone.utc)
@@ -213,3 +254,26 @@ class ProductSubmission:
     @property
     def anomaly_score(self) -> float | None:
         return self._anomaly_score
+
+        # Intern metode til registrering af en ny domænehændelse.
+    # Aggregatet registrerer selv betydningsfulde hændelser
+    # som følge af ændringer i domænets tilstand.
+    def _record_event(self, event_type: str) -> None:
+
+        event = DomainEvent(
+            submission_id=self.submission_id,
+            event_type=event_type
+        )
+
+        self._events.append(event)
+
+    # Returnerer de registrerede domænehændelser og
+    # tømmer aggregatets interne event-liste.
+    # Metoden skal senere anvendes af Application-laget
+    # til videre behandling af hændelserne.
+    def pull_events(self) -> list[DomainEvent]:
+
+        events = self._events.copy()
+        self._events.clear()
+
+        return events
