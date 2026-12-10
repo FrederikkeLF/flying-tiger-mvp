@@ -1,0 +1,130 @@
+# Flying Tiger – Product Data Quality
+
+## Projektbeskrivelse
+
+Dette projekt er udviklet som en del af eksamensopgaven
+på 6. semester af professionsbacheloruddannelsen
+i Økonomi og IT.
+
+Formålet er at udvikle en MVP, der demonstrerer,
+hvordan Flying Tiger Copenhagen kan automatisere
+kvalitetssikring og overførsel af produktdata på tværs
+af eksisterende IT-systemer.
+
+Løsningen tager udgangspunkt i Domain-Driven Design
+(DDD) og Hexagonal Architecture.
+
+## Projektets afgrænsning
+
+- Business Domain: Consumer Goods Retail
+- Supporting Subdomain: Product Data Management
+- Bounded Context: Product Data Quality
+
+## Projektstruktur
+
+- `domain/` – Domænemodel og forretningsregler.
+- `application/` – Use cases og koordinering.
+- `infrastructure/` – Database og eksterne integrationer.
+- `main.py` – API-applikation.
+- `requirements.txt` – Python-pakker og versionsnumre.
+
+## Installation
+
+### 1. Klon repository
+
+```bash
+git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
+cd flying-tiger-mvp
+```
+
+### 2. Opret virtuelt Python-miljø
+
+```bash
+python3 -m venv .venv
+```
+
+Aktivering på macOS:
+
+```bash
+source .venv/bin/activate
+```
+
+Aktivering på Windows (PowerShell):
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+### 3. Installér dependencies
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 4. Start API
+
+```bash
+python -m uvicorn main:app --reload --port 8001
+```
+
+Swagger-dokumentation:
+
+http://127.0.0.1:8001/docs
+
+## Implementeringsstatus
+
+- [x] Projektopsætning
+- [x] Git og GitHub
+- [x] FastAPI og Swagger
+- [x] Grundlæggende arkitekturstruktur
+- [x] ProductSubmission – Aggregate Root
+- [x] ProductData – Value Object
+- [x] SubmissionStatus – Enum
+- [x] ValidationService – Domain Service
+- [x] Grundlæggende Business Rules og Invariants
+- [x] Domænelogik for manuel godkendelse og afvisning
+- [x] Encapsulation
+- [ ] Domain Events
+- [ ] Repositories og Ports
+- [ ] Produktindsendelse via API
+- [ ] Anti-Corruption Layer
+- [ ] MySQL
+- [ ] Machine Learning
+- [ ] Event-Driven Integration
+- [ ] Power BI
+- [ ] Docker
+- [ ] Automatiserede tests
+- [ ] CI/CD
+
+## Nuværende begrænsninger
+
+Domænemodellen er foreløbig testet gennem manuelle
+funktionstests i Python.
+
+ML-resultater simuleres på nuværende tidspunkt,
+og publicering er implementeret som et statusskift.
+
+Der er endnu ikke etableret integration til AX
+eller Product Tool.
+
+Produktattributter og forretningsregler er
+projektspecifikke antagelser til brug i MVP'en.
+
+## Gruppemedlemmer
+
+- Frederikke
+- Samira
+- Apurba
+- Olivia
+- Doha
+
+## Anvendelse af AI
+
+Generativ AI, herunder ChatGPT, anvendes som
+støtteværktøj til kodeudvikling, fejlfinding,
+faglig sparring og dokumentation.
+
+Gruppen har ansvar for at gennemgå, forstå,
+teste og kvalitetssikre den genererede kode.
+
+Dette afsnit opdateres løbende.
