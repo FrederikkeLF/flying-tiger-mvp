@@ -85,7 +85,8 @@ http://127.0.0.1:8001/docs
 - [x] Domænelogik for manuel godkendelse og afvisning
 - [x] Encapsulation
 - [x] Domain Events
-- [ ] Repositories og Ports
+- [x] Repositories og Ports
+- [x] In-Memory Repository
 - [ ] Produktindsendelse via API
 - [ ] Anti-Corruption Layer
 - [ ] MySQL
@@ -116,6 +117,13 @@ ved betydningsfulde domænehændelser.
 Hændelserne opbevares foreløbig i hukommelsen.
 Persistent event-lagring og videreformidling gennem
 en message broker er endnu ikke implementeret.
+
+Produktindsendelser kan gemmes, hentes og opdateres
+gennem et Repository Interface og en In-Memory Adapter.
+
+Lagringen er midlertidig, og data forsvinder,
+når applikationen lukkes. Permanent lagring
+i MySQL er endnu ikke implementeret.
 
 ## Gruppemedlemmer
 
