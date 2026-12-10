@@ -27,6 +27,7 @@ Løsningen tager udgangspunkt i Domain-Driven Design
 - `infrastructure/` – Database og eksterne integrationer.
 - `main.py` – API-applikation.
 - `requirements.txt` – Python-pakker og versionsnumre.
+- `api/` – API-modeller og konvertering mellem API og domænemodel.
 
 ## Installation
 
@@ -87,6 +88,11 @@ http://127.0.0.1:8001/docs
 - [x] Domain Events
 - [x] Repositories og Ports
 - [x] In-Memory Repository
+- [x] Application Service – SubmitProductData
+- [x] API Request og Response Models
+- [x] Produktindsendelse via API
+- [x] Hentning af produktindsendelser via API
+- [x] Teknisk API-validering og HTTP-fejlhåndtering
 - [ ] Produktindsendelse via API
 - [ ] Anti-Corruption Layer
 - [ ] MySQL
@@ -124,6 +130,15 @@ gennem et Repository Interface og en In-Memory Adapter.
 Lagringen er midlertidig, og data forsvinder,
 når applikationen lukkes. Permanent lagring
 i MySQL er endnu ikke implementeret.
+
+Produktindsendelser kan oprettes og hentes gennem
+REST API'et, som er testet manuelt i Swagger.
+
+API'et kontrollerer tekniske datatyper, men den
+regelbaserede domænevalidering og anomalivurdering
+er endnu ikke integreret i API'ets behandlingsflow.
+
+Produktindsendelser oprettes derfor med status RECEIVED.
 
 ## Gruppemedlemmer
 
