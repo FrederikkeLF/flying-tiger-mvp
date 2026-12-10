@@ -72,6 +72,19 @@ Swagger-dokumentation:
 
 http://127.0.0.1:8001/docs
 
+## API-endpoints
+
+| Metode | Endpoint | Formål |
+|---|---|---|
+| GET | / | API-information |
+| GET | /health | Kontrollerer systemets tilgængelighed |
+| GET | /submissions | Henter alle produktindsendelser |
+| POST | /submissions | Opretter en produktindsendelse |
+| GET | /submissions/{submission_id} | Henter en specifik indsendelse |
+| POST | /submissions/ax | Modtager simulerede AX-data |
+| POST | /submissions/product-tool | Modtager simulerede Product Tool-data |
+| POST | /submissions/{submission_id}/validate | Gennemfører regelbaseret kvalitetssikring |
+
 ## Implementeringsstatus
 
 - [x] Projektopsætning
@@ -94,6 +107,8 @@ http://127.0.0.1:8001/docs
 - [x] Hentning af produktindsendelser via API
 - [x] Teknisk API-validering og HTTP-fejlhåndtering
 - [x] Anti-Corruption Layer (ACL)
+- [x] Application Service til domænevalidering
+- [x] Integration af regelbaseret validering i REST API
 - [ ] MySQL
 - [ ] Machine Learning
 - [ ] Event-Driven Integration
@@ -133,11 +148,20 @@ i MySQL er endnu ikke implementeret.
 Produktindsendelser kan oprettes og hentes gennem
 REST API'et, som er testet manuelt i Swagger.
 
-API'et kontrollerer tekniske datatyper, men den
-regelbaserede domænevalidering og anomalivurdering
-er endnu ikke integreret i API'ets behandlingsflow.
+Regelbaseret domænevalidering er integreret i REST API'et
+gennem Application Service ValidateProductData.
 
-Produktindsendelser oprettes derfor med status RECEIVED.
+Produktindsendelser oprettes med status RECEIVED.
+Valideringen aktiveres foreløbig manuelt gennem et
+separat API-endpoint.
+
+Indsendelser med valideringsfejl får status PENDING_REVIEW,
+mens fejlfrie indsendelser forbliver i VALIDATING,
+indtil anomalivurderingen er gennemført.
+
+Automatisk aktivering af valideringen, Machine Learning
+og videreformidling af Domain Events er endnu ikke
+integreret i behandlingsflowet.
 
 Anti-Corruption Layer er implementeret med separate
 translators til simulerede AX- og Product Tool-data.

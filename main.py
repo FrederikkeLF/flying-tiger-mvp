@@ -17,6 +17,9 @@ from api.external_schemas import AXProductRequest, ProductToolRequest
 from infrastructure.acl.ax_translator import AXTranslator
 from infrastructure.acl.product_tool_translator import ProductToolTranslator
 
+# Importerer Application Service til regelbaseret domænevalidering
+from application.validate_product_data import ValidateProductData
+
 # Initialiserer API-applikationen med navn, beskrivelse og versionsnummer
 app = FastAPI(
     title="Flying Tiger - Product Data Quality",
@@ -157,4 +160,46 @@ def create_product_tool_submission(
     submission = SubmitProductData(repository).execute(product_data)
 
     # Returnerer indsendelsen i vores fælles API-format
+    return SubmissionResponse.from_domain(submission)
+
+# Endpoint til regelbaseret kvalitetssikring af produktdata.
+#
+# API-laget modtager indsendelsens ID og aktiverer
+# Application Service, mens forretningsreglerne
+# fortsat håndhæves i domænelaget.
+@app.post(
+    "/submissions/{submission_id}/validate",
+    response_model=SubmissionResponse,
+    status_code=200,
+    responses={
+        404: {"description": "Produktindsendelsen findes ikke"},
+        409: {"description": "Ugyldig status for validering"}
+    }
+)
+def validate_submission(
+    submission_id: str
+) -> SubmissionResponse:
+
+    try:
+        # Gennemfører use case for domænevalidering
+        submission = ValidateProductData(repository).execute(
+            submission_id
+        )
+
+    except LookupError as error:
+        # Returnerer HTTP 404, hvis indsendelsen ikke findes
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        ) from error
+
+    except ValueError as error:
+        # Returnerer HTTP 409, hvis indsendelsens aktuelle
+        # status ikke tillader validering
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        ) from error
+
+    # Returnerer den opdaterede produktindsendelse
     return SubmissionResponse.from_domain(submission)
