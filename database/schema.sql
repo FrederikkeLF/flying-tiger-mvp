@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS validation_errors (
 -- =============================================
 
 -- Gemmer domænehændelser for at understøtte
--- sporbarhed og senere event-drevet integration.
+-- sporbarhed og event-drevet integration.
 
 CREATE TABLE IF NOT EXISTS domain_events (
 
@@ -116,6 +116,26 @@ CREATE TABLE IF NOT EXISTS domain_events (
     -- Tidspunkt for hændelsens registrering
     occurred_at DATETIME(6) NOT NULL,
 
+    -- Teknisk behandlingstilstand for Event Worker
+    processing_status ENUM(
+        'pending',
+        'processed',
+        'failed',
+        'dead_letter'
+    ) NOT NULL DEFAULT 'pending',
+
+    -- Tidspunkt for gennemført behandling
+    processed_at DATETIME(6) NULL,
+
+    -- Antal behandlingsforsøg
+    attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
+
+    -- Seneste fejl under behandling af hændelsen
+    last_error VARCHAR(1000) NULL,
+
+    -- Tidspunkt for næste behandlingsforsøg
+    next_retry_at DATETIME(6) NULL,
+
     -- Etablerer en 1:N-relation til produktindsendelsen
     CONSTRAINT fk_event_submission
         FOREIGN KEY (submission_id)
@@ -124,6 +144,13 @@ CREATE TABLE IF NOT EXISTS domain_events (
 
     -- Indekser understøtter historik og analyse
     INDEX idx_event_type (event_type),
-    INDEX idx_event_occurred_at (occurred_at)
+    INDEX idx_event_occurred_at (occurred_at),
+
+    -- Understøtter opslag efter ubehandlede events
+    INDEX idx_event_processing (
+        processing_status,
+        next_retry_at,
+        occurred_at
+    )
 
 ) ENGINE=InnoDB;
