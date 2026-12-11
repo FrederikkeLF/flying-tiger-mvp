@@ -8,7 +8,7 @@ from api.schemas import ProductDataRequest, SubmissionResponse
 from application.submit_product_data import SubmitProductData
 
 # Importerer vores midlertidige repository
-from infrastructure.in_memory_submission_repository import InMemorySubmissionRepository
+from infrastructure.database.mysql_submission_repository import MySQLSubmissionRepository
 
 # Importerer API-modeller for de simulerede eksterne systemer
 from api.external_schemas import AXProductRequest, ProductToolRequest
@@ -36,7 +36,7 @@ app = FastAPI(
 # Initialiserer vores midlertidige repository.
 # Repositoryet deles mellem API'ets endpoints,
 # så produktindsendelser kan gemmes og hentes igen.
-repository = InMemorySubmissionRepository()
+repository = MySQLSubmissionRepository()
 
 # Initialiserer ML-adapteren med den trænede Isolation Forest-model
 anomaly_detection_service = IsolationForestAdapter()

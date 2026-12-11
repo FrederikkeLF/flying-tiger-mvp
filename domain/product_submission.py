@@ -53,6 +53,52 @@ class ProductSubmission:
         # Registrerer, at en ny produktindsendelse er modtaget
         self._record_event("ProductDataReceived")
 
+            # Rekonstruerer en eksisterende produktindsendelse
+    # uden at generere nyt ID eller nye domænehændelser.
+    @classmethod
+    def reconstitute(
+        cls,
+        submission_id: str,
+        product_data: ProductData,
+        status: SubmissionStatus,
+        validation_completed: bool,
+        validation_errors: list[str],
+        anomaly_score: float | None,
+        created_at: datetime,
+        updated_at: datetime
+    ) -> "ProductSubmission":
+
+        # Opretter en instans uden at aktivere __init__(),
+        # da produktindsendelsen allerede eksisterer
+        submission = cls.__new__(cls)
+
+        # Genskaber aggregatets eksisterende identitet
+        submission.submission_id = submission_id
+
+        # Genskaber det tilhørende Value Object
+        submission._product_data = product_data
+
+        # Genskaber aggregatets forretningsmæssige tilstand
+        submission._status = status
+        submission._validation_completed = validation_completed
+
+        # Kopierer valideringsfejl for at bevare encapsulation
+        submission._validation_errors = validation_errors.copy()
+
+        # Genskaber resultatet fra anomalivurderingen
+        submission._anomaly_score = anomaly_score
+
+        # Bevarer de oprindelige tidsstempler
+        submission.created_at = created_at
+        submission.updated_at = updated_at
+
+        # Initialiserer en tom event-liste.
+        # Rekonstruktion er ikke en ny domænehændelse.
+        submission._events = []
+
+        # Returnerer det rekonstruerede Aggregate Root
+        return submission
+
     # Gør status tilgængelig uden at tillade direkte
     # tildeling gennem den offentlige property.
     # Statusændringer skal senere ske via domænemetoder.
@@ -254,6 +300,12 @@ class ProductSubmission:
     @property
     def anomaly_score(self) -> float | None:
         return self._anomaly_score
+
+        # Giver læseadgang til valideringens tilstand,
+    # uden at andre komponenter kan ændre den direkte.
+    @property
+    def validation_completed(self) -> bool:
+        return self._validation_completed
 
         # Intern metode til registrering af en ny domænehændelse.
     # Aggregatet registrerer selv betydningsfulde hændelser
