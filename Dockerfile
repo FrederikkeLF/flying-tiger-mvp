@@ -1,0 +1,28 @@
+# Anvend et officielt, minimalt Python-image
+FROM python:3.12-slim
+
+# Undgå generering af .pyc-filer og buffering af logs
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+# Definér applikationens arbejdsmappe
+WORKDIR /app
+
+# Installér projektets Python-dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Kopiér projektets kildekode
+COPY . .
+
+# Opret en bruger uden root-rettigheder
+RUN groupadd --system appgroup \
+    && useradd --system --gid appgroup appuser
+
+USER appuser
+
+# Dokumentér API'ets interne port
+EXPOSE 8001
+
+# Standardkommando til opstart af FastAPI
+CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
