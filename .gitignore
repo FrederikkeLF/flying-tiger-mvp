@@ -8,3 +8,9 @@ __pycache__/
 .env
 .env.*
 !.env.example
+# Pytest og Code Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
