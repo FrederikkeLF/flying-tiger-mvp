@@ -98,3 +98,99 @@ jobs:
         if: always()
         run: |
           docker compose -p flying-tiger-test -f docker-compose.test.yml down
+
+            # Bygger og tester hele den containeriserede applikation
+  docker-build-and-e2e:
+
+    name: Docker Build and End-to-End Tests
+
+    # Starter kun, hvis det første CI-job består
+    needs: test-and-security
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    steps:
+
+      # Henter projektets kildekode
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Installerer Python til afvikling af E2E-tests
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Installerer testværktøjer
+      - name: Install test dependencies
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      # Opretter en midlertidig konfiguration til CI-miljøet
+      - name: Configure CI environment
+        run: |
+          cat > .env <<EOF
+          MYSQL_DATABASE=flying_tiger
+          MYSQL_USER=ci_user
+          MYSQL_PASSWORD=$(openssl rand -hex 24)
+          MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
+          DB_HOST=127.0.0.1
+          DB_PORT=3307
+          EOF
+          chmod 600 .env
+
+      # Validerer Docker Compose-konfigurationen
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
+
+      # Bygger applikationens fælles Docker Image
+      - name: Build Docker image
+        run: docker compose build api
+
+      # Kontrollerer, at imaget ikke indeholder .env
+      # og at applikationen ikke afvikles som root
+      - name: Verify container security
+        run: |
+          docker run --rm --entrypoint python flying-tiger-app:local \
+            -c "import os; from pathlib import Path; assert os.getuid() != 0; assert not Path('/app/.env').exists()"
+
+      # Starter hele applikationen i CI-miljøet
+      - name: Start application
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 180
+
+      # Kontrollerer containerstatus
+      - name: Check container status
+        run: docker compose ps
+
+      # Tester hele applikationen gennem HTTP
+      - name: Run end-to-end tests
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8001
+        run: |
+          python -m pytest tests/e2e/ -v \
+            --junitxml=e2e-results.xml
+
+      # Gemmer resultaterne fra E2E-testene
+      - name: Upload E2E test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-reports
+          path: e2e-results.xml
+          retention-days: 14
+
+      # Viser applikationens logs ved fejl
+      - name: Show application logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
+      # Fjerner det midlertidige CI-miljø
+      - name: Clean up CI environment
+        if: always()
+        run: |
+          docker compose down -v
+          rm -f .env
+
