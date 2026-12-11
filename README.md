@@ -54,7 +54,10 @@ Nedenstående viser projektets centrale mapper og filer (ikke en udtømmende fil
 
 ```text
 flying-tiger-mvp/
-├── api/                              # API-modeller og konvertering
+├── api/   
+├── docker-compose.test.yml
+├── docker-compose.deploy.yml
+├── requirements-dev.txt                           # API-modeller og konvertering
 ├── application/                      # Application Services
 │   ├── submit_product_data.py
 │   ├── validate_product_data.py
@@ -96,6 +99,9 @@ flying-tiger-mvp/
 ├── models/
 │   └── anomaly_model.joblib
 ├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── e2e/
 │   ├── __init__.py
 │   ├── test_mysql_rollback.py
 │   ├── test_mysql_integration.py
@@ -110,6 +116,10 @@ flying-tiger-mvp/
 ├── event_worker.py
 ├── requirements.txt
 └── README.md
+├── .github/
+│   └── workflows/
+│       ├── ci.yml
+│       └── cd.yml
 ```
 
 ## Installation og lokal opstart
@@ -125,7 +135,7 @@ flying-tiger-mvp/
 
 Hele applikationen er containeriseret og består af tre services: FastAPI, Event Worker og MySQL.
 
-Klon repositoryet, og anvend `feature/containerization`, indtil ændringerne er merget til main.
+Klon repositoryet, og anvend `feature/ci-cd`, indtil ændringerne er merget til main.
 
 Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder.
 
@@ -167,10 +177,10 @@ git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
 
-Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For Event-Driven-versionen:
+Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering.s For den aktuelle CI/CD-version.:
 
 ```bash
-git switch feature/event-driven-integration
+git switch feature/ci-cd
 ```
 
 Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
@@ -620,7 +630,203 @@ Python-syntaks kan kontrolleres med:
 python -m compileall domain application infrastructure api tests main.py event_worker.py
 ```
 
-Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
+Den udvidede automatiserede testpakke er integreret i GitHub Actions. De tidligere scriptbaserede tests bevares som supplerende lokale tests. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
+
+## Continuous Integration, Continuous Delivery og DevSecOps
+
+Projektet anvender GitHub Actions til automatiseret kvalitetssikring, sikkerhedsscanning, containerisering, publicering og deployment.
+
+### Automatiseret teststrategi
+
+Teststrategien tager udgangspunkt i Test Pyramid med flest isolerede Unit Tests og færre omfattende End-to-End Tests.
+
+| Testområde | Antal tests | Resultat |
+|---|---:|---|
+| Domain Unit Tests | 70 | Bestået |
+| Application Service Tests | 20 | Bestået |
+| API Integration Tests | 24 | Bestået |
+| MySQL Integration Tests | 10 | Bestået |
+| Machine Learning Tests | 31 | Bestået |
+| Event Processing Tests | 7 | Bestået |
+| End-to-End Tests | 5 | Bestået |
+| **Samlet** | **167** | **Bestået** |
+
+Den automatiserede testpakke er verificeret både lokalt og på GitHubs Linux-baserede runners. Statement Coverage udgør 92,47 % af 717 målte statements, hvoraf 663 er afviklet under testene.
+
+Coverage-målingen omfatter ikke kodeafvikling i separate containere under End-to-End Tests. Høj testdækning er ikke ensbetydende med fuldstændig funktionel korrekthed.
+
+### Lokal afvikling af automatiserede tests
+
+Installér udviklings- og testafhængigheder i det virtuelle Python-miljø:
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt
+```
+
+Start den isolerede MySQL-testdatabase:
+
+```bash
+docker compose -p flying-tiger-test -f docker-compose.test.yml up -d --wait
+```
+
+Afvikl Unit og Integration Tests:
+
+```bash
+python -m pytest tests/unit/ tests/integration/ --cov=domain --cov=application --cov=api --cov=infrastructure --cov=main --cov-report=term-missing
+```
+
+Generér eventuelt en HTML-baseret coverage-rapport:
+
+```bash
+python -m coverage html
+```
+
+End-to-End Tests kræver en kørende API, Event Worker og MySQL-database:
+
+```bash
+python -m pytest tests/e2e/ -v
+```
+
+E2E-testene opretter syntetiske produktindsendelser i det valgte miljø. De må ikke afvikles mod en produktionsdatabase.
+
+Den isolerede testdatabase kan fjernes med:
+
+```bash
+docker compose -p flying-tiger-test -f docker-compose.test.yml down
+```
+
+### DevSecOps og Security Scanning
+
+Projektet integrerer sikkerhedskontroller tidligt i udviklingsprocessen efter Shift Left Security-princippet.
+
+| Værktøj | Formål | Verificeret resultat |
+|---|---|---|
+| Bandit 1.9.4 | Static Application Security Testing (SAST) | Ingen rapporterede fund |
+| pip-audit 2.10.1 | Software Composition Analysis (SCA) | Ingen kendte sårbarheder fundet |
+| pip check | Kontrol af dependency-kompatibilitet | Ingen konflikter |
+| Container Security Verification | Kontrol af non-root-bruger og fravær af `.env` | Bestået |
+
+Bandit har undersøgt 1.481 kodelinjer uden rapporterede fund.
+
+Resultaterne er øjebliksbilleder fra gennemførte scanninger og udgør ikke en fuldstændig sikkerhedsrevision.
+
+### Continuous Integration
+
+Workflowet `.github/workflows/ci.yml` aktiveres ved push til main og feature branches samt ved Pull Requests.
+
+Pipelinen består af to jobs:
+
+1. Tests and Security Scanning
+2. Docker Build and End-to-End Tests
+
+Det andet job er afhængigt af, at det første job gennemføres med succes.
+
+Følgende Quality Gates er implementeret:
+
+- Kompatible dependencies.
+- Gyldig Python-syntaks.
+- Beståede Unit og Integration Tests.
+- Minimum 85 % Statement Coverage.
+- Beståede sikkerhedsscanninger.
+- Vellykket Docker Build.
+- Beståede End-to-End Tests.
+
+Testresultater og coverage-rapporter gemmes som GitHub Actions Artifacts i 14 dage.
+
+### Container Registry og versionsstyring
+
+GitHub Container Registry (GHCR) anvendes til opbevaring af verificerede Docker Images.
+
+```text
+ghcr.io/frederikkelf/flying-tiger-mvp
+```
+
+Images publiceres efter beståede tests og sikkerhedskontroller. Det samme image, som gennemgår End-to-End Tests, publiceres til registry.
+
+Versionsstyringen anvender SHA-baserede tags. Tagget `latest` publiceres kun fra main. Deployment anvender et konkret image-digest efter opslag af det relevante SHA-tag.
+
+Dette understøtter Traceability og reproducerbar deployment. Automatisk rollback er ikke implementeret.
+
+### Miljøstruktur
+
+| Miljø | Konfiguration | Port |
+|---|---|---|
+| Development | docker-compose.yml | API: 8001 |
+| Test | docker-compose.test.yml | MySQL: 3308 |
+| CI | Midlertidigt GitHub Actions-miljø | API: 8001 |
+| Manuel staging | docker-compose.deploy.yml | API: 8002 |
+| Automatiseret staging | docker-compose.deploy.yml | API: 8003 |
+
+Development, Test og Staging anvender separate databaser. Staging henter det publicerede image fra GHCR frem for at bygge applikationen lokalt.
+
+### Deployment og Continuous Delivery
+
+Workflowet `.github/workflows/cd.yml` automatiserer deployment til et selvstændigt staging-miljø.
+
+Deployment udløses manuelt ved oprettelse og push af et Git-tag med præfikset `deploy-staging-`. Workflowet verificerer først, at CI er bestået for den pågældende commit.
+
+```mermaid
+flowchart TD
+    A[Git Push] --> B[Unit og Integration Tests]
+    B --> C[Coverage og Security Gates]
+    C --> D[Docker Build]
+    D --> E[End-to-End Tests]
+    E --> F[GitHub Container Registry]
+    G[Manuelt Deployment Tag] --> H[Verify successful CI]
+    H --> I[Self-Hosted Runner]
+    F --> I
+    I --> J[Deployment til Staging]
+    J --> K[Health Check og Smoke Tests]
+```
+
+Deployment gennemføres af en midlertidig macOS ARM64 Self-Hosted Runner under den separate standardbruger `ftdeployment`. Runneren er registreret som ephemeral og afregistreres efter ét job.
+
+Selve deployment-processen omfatter:
+
+- Verificering af deployment-bruger og lokal konfiguration.
+- Autentifikation til GHCR med GitHub Actions-token.
+- Download af verificeret Docker Image.
+- Identifikation af image-digest.
+- Opstart eller opdatering af API, Event Worker og MySQL.
+- API Health Check og databasebaseret Smoke Test.
+- Registrering af det deployede image.
+
+Processen demonstrerer Continuous Delivery med manuel release-beslutning og automatiseret deployment. Deployment-miljøet er lokalt og ikke en ekstern cloud-server.
+
+### Secrets Management
+
+Databaseadgangskoder opbevares i lokale miljøfiler med begrænsede filtilladelser. Miljøfilerne udelades fra Git og Docker Build Context.
+
+GitHub Actions anvender midlertidige tokens med afgrænsede rettigheder til publicering og download af container-images.
+
+Den separate macOS-bruger og det separate Docker-miljø reducerer risikoen for påvirkning af udviklingsmiljøet. Dette er dog ikke en fuldstændig sikkerhedsisolering.
+
+### Verificerede CI/CD-resultater
+
+| Kontrol | Resultat |
+|---|---|
+| Automatiserede tests på GitHub | 167/167 bestået |
+| Statement Coverage | 92,47 % |
+| Bandit | Ingen rapporterede fund |
+| pip-audit | Ingen kendte sårbarheder fundet |
+| Docker Build | Bestået |
+| Publicering til GHCR | Bestået |
+| Manuel staging-deployment | Bestået |
+| E2E Tests mod manuel staging | 5/5 bestået |
+| Automatiseret staging-deployment | Bestået ved andet forsøg |
+| API Health Check | Bestået |
+| Database Smoke Test | Bestået |
+
+Den første automatiserede deployment mislykkedes, fordi runneren ikke kunne etablere forbindelse til Docker Engine. Efter opstart af Docker Desktop og genregistrering af den midlertidige runner blev deployment gennemført uden ændringer i applikationskoden.
+
+### Dokumentation af gennemførte pipelines
+
+- [Continuous Integration med Docker Build og End-to-End Tests](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48853956841)
+- [Continuous Integration med GHCR-publicering](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48856256033)
+- [Continuous Integration før staging-deployment](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48864460968)
+- [Automatiseret staging-deployment](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48865360115)
+
+De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrolleret MVP-miljø og dokumenterer ikke produktionsparathed.
 
 ## Implementeringsstatus
 
@@ -653,9 +859,18 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - [x] Docker Networking og miljøvariabler
 - [x] Containeriseret integrationstest
 - [x] Permanent datalagring efter genskabelse af containere
-- [ ] Udvidet automatiseret testdækning
-- [ ] CI/CD, build og deployment
-- [ ] Afsluttende dokumentation
+- [x] Udvidet automatiseret testdækning
+- [x] 167 automatiserede Unit, Integration og End-to-End Tests
+- [x] Statement Coverage på 92,47 %
+- [x] DevSecOps med Bandit og pip-audit
+- [x] Continuous Integration med GitHub Actions
+- [x] Automatiseret Docker Build
+- [x] GitHub Container Registry og versionsstyrede images
+- [x] Separate Development-, Test- og Staging-miljøer
+- [x] Continuous Delivery med automatiseret deployment
+- [x] Self-Hosted Ephemeral Runner
+- [x] Health Checks og Smoke Tests
+- [x] Dokumentation af CI/CD-implementering
 
 ## Nuværende begrænsninger
 
@@ -664,14 +879,16 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
 - Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
 - `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiserede database-migrations og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
-- Hele applikationen er containeriseret og testet lokalt.
-  Ekstern deployment er endnu ikke gennemført.
-- Datalagring er verificeret ved genskabelse af containere
-  med bevaret datavolumen, men ikke ved tab af datavolumen.
-- API-health check verificerer tilgængelighed, men ikke
-  database-readiness. Worker har ikke selvstændig health check.
-- Power BI, udvidet automatiseret testdækning og CI/CD
-  er endnu ikke færdigimplementeret.
+- Hele applikationen er containeriseret, testet lokalt og i GitHub Actions samt deployet automatisk til et separat lokalt staging-miljø.
+- Deployment er ikke gennemført på en ekstern cloud-server.
+- Deployment udløses manuelt via Git-tags, hvorefter processen afvikles automatisk.
+- Den midlertidige Self-Hosted Runner kræver manuel registrering og en aktiv Docker Engine.
+- Den separate macOS-bruger reducerer sikkerhedsrisikoen, men udgør ikke fuldstændig sikkerhedsisolering.
+- Datalagring er verificeret ved genskabelse af containere med bevaret datavolumen, men ikke ved tab af datavolumen.
+- API-health check verificerer tilgængelighed. Databaseadgang verificeres separat gennem Smoke Tests. Worker har ikke selvstændig health check.
+- Automatiseret rollback, scanning af Docker Images på OS-niveau og centraliseret produktionsmonitorering er ikke implementeret.
+- Sikkerhedsscanningerne har ikke identificeret kendte sårbarheder, men udgør ikke en fuldstændig sikkerhedsrevision. Tidligere eksponerede udviklingsadgangskoder skal udskiftes.
+- Power BI og den analytiske datamodel er endnu ikke verificeret som del af den samlede løsning.
 
 ## Gruppemedlemmer
 
