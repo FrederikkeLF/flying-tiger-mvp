@@ -8,41 +8,29 @@ on:
       - "feature/**"
   pull_request:
 
-# Begrænser GitHub Actions' rettigheder
 permissions:
   contents: read
 
 jobs:
-
   test-and-security:
-
     name: Tests and Security Scanning
-
-    # Anvender et isoleret Linux-miljø
     runs-on: ubuntu-latest
-
     timeout-minutes: 20
-
     steps:
-
-      # Henter projektets kildekode
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Installerer Python
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      # Installerer applikation og testværktøjer
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
           python -m pip check
 
-      # Kontrollerer Python-syntaks
       - name: Compile Python code
         run: |
           python -m compileall domain application infrastructure api tests main.py event_worker.py
@@ -52,7 +40,6 @@ jobs:
         run: |
           docker compose -p flying-tiger-test -f docker-compose.test.yml up -d --wait --wait-timeout 180
 
-      # Afvikler automatiserede tests
       - name: Run unit and integration tests
         run: |
           python -m pytest tests/unit/ tests/integration/ \
@@ -66,17 +53,14 @@ jobs:
             --cov-fail-under=85 \
             --junitxml=test-results.xml
 
-      # Undersøger kildekoden for sikkerhedsproblemer
       - name: Run Bandit security scan
         run: |
           bandit -r domain application infrastructure api main.py event_worker.py
 
-      # Undersøger dependencies for kendte sårbarheder
       - name: Run dependency security scan
         run: |
           pip-audit -r requirements.txt -r requirements-dev.txt
 
-      # Gemmer testresultater og Code Coverage
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,48 +71,39 @@ jobs:
             test-results.xml
           retention-days: 14
 
-      # Viser databaselogs ved fejl
       - name: Show database logs on failure
         if: failure()
         run: |
           docker compose -p flying-tiger-test -f docker-compose.test.yml logs
 
-      # Fjerner testmiljøet efter afvikling
       - name: Clean up test environment
         if: always()
         run: |
           docker compose -p flying-tiger-test -f docker-compose.test.yml down
 
-            # Bygger og tester hele den containeriserede applikation
+  # Bygger og tester hele den containeriserede applikation
   docker-build-and-e2e:
-
     name: Docker Build and End-to-End Tests
-
-    # Starter kun, hvis det første CI-job består
     needs: test-and-security
-
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
-
     timeout-minutes: 20
-
     steps:
-
-      # Henter projektets kildekode
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Installerer Python til afvikling af E2E-tests
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      # Installerer testværktøjer
       - name: Install test dependencies
         run: |
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      # Opretter en midlertidig konfiguration til CI-miljøet
+      # Opretter midlertidige adgangskoder til CI
       - name: Configure CI environment
         run: |
           cat > .env <<EOF
@@ -141,31 +116,24 @@ jobs:
           EOF
           chmod 600 .env
 
-      # Validerer Docker Compose-konfigurationen
       - name: Validate Docker Compose
         run: docker compose config --quiet
 
-      # Bygger applikationens fælles Docker Image
       - name: Build Docker image
         run: docker compose build api
 
-      # Kontrollerer, at imaget ikke indeholder .env
-      # og at applikationen ikke afvikles som root
       - name: Verify container security
         run: |
           docker run --rm --entrypoint python flying-tiger-app:local \
             -c "import os; from pathlib import Path; assert os.getuid() != 0; assert not Path('/app/.env').exists()"
 
-      # Starter hele applikationen i CI-miljøet
       - name: Start application
         run: |
           docker compose up -d --no-build --wait --wait-timeout 180
 
-      # Kontrollerer containerstatus
       - name: Check container status
         run: docker compose ps
 
-      # Tester hele applikationen gennem HTTP
       - name: Run end-to-end tests
         env:
           E2E_BASE_URL: http://127.0.0.1:8001
@@ -173,7 +141,32 @@ jobs:
           python -m pytest tests/e2e/ -v \
             --junitxml=e2e-results.xml
 
-      # Gemmer resultaterne fra E2E-testene
+      # Publicerer kun efter beståede tests og kun fra de valgte branches
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      # Publicerer præcis det image, som er blevet testet
+      - name: Publish Docker image
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        run: |
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          IMAGE_TAG="sha-${GITHUB_SHA}"
+          docker tag flying-tiger-app:local "$IMAGE_NAME:$IMAGE_TAG"
+          docker push "$IMAGE_NAME:$IMAGE_TAG"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            docker tag flying-tiger-app:local "$IMAGE_NAME:latest"
+            docker push "$IMAGE_NAME:latest"
+          fi
+
+      - name: Log out of Container Registry
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        run: docker logout ghcr.io
+
       - name: Upload E2E test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -182,15 +175,13 @@ jobs:
           path: e2e-results.xml
           retention-days: 14
 
-      # Viser applikationens logs ved fejl
       - name: Show application logs on failure
         if: failure()
         run: docker compose logs --tail=100
 
-      # Fjerner det midlertidige CI-miljø
+      # Fjerner kun det midlertidige CI-miljø
       - name: Clean up CI environment
         if: always()
         run: |
           docker compose down -v
           rm -f .env
-
