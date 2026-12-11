@@ -18,7 +18,7 @@ MVP'en anvender simulerede systemformater og syntetiske produktdata. Der er ikke
 
 Domænelaget indeholder `ProductSubmission` som Aggregate Root, `ProductData` som Value Object, `SubmissionStatus` som Enum og `ValidationService` som Domain Service. Aggregate Root håndhæver forretningsregler, statusskift og registrering af Domain Events.
 
-Application Services koordinerer modtagelse, regelbaseret validering og anomalivurdering. De afhænger af abstrakte Ports frem for konkrete database- og ML-teknologier. Infrastructure-laget implementerer disse Ports gennem Adapters. `main.py` fungerer som Composition Root, hvor de konkrete komponenter tilknyttes gennem Dependency Injection.
+Application Services koordinerer modtagelse, regelbaseret validering, anomalivurdering, manuel godkendelse, afvisning og publicering. De afhænger af abstrakte Ports frem for konkrete database- og ML-teknologier. Infrastructure-laget implementerer disse Ports gennem Adapters. `main.py` fungerer som Composition Root, hvor de konkrete komponenter tilknyttes gennem Dependency Injection.
 
 ```mermaid
 flowchart TD
@@ -31,12 +31,18 @@ flowchart TD
     G --> H[AssessProductAnomaly / Isolation Forest]
     H -->|Anomali| F
     H -->|Ingen anomali| I[APPROVED]
+    F -->|Manuel godkendelse ved fejlfri validering og ML-vurdering| I
+    F -->|Manuel afvisning| K[REJECTED]
+    I -->|Publicering| L[PUBLISHED]
     C -.-> J[(MySQL)]
     E -.-> J
     H -.-> J
+    I -.-> J
+    K -.-> J
+    L -.-> J
 ```
 
-Validering og anomalivurdering aktiveres foreløbig manuelt gennem separate API-endpoints. Domænelogikken for manuel godkendelse, afvisning og publicering er implementeret, men disse handlinger er endnu ikke eksponeret gennem REST API'et.
+Validering og anomalivurdering aktiveres foreløbig manuelt gennem separate API-endpoints. Manuel godkendelse, afvisning og intern publicering er nu eksponeret gennem REST API'et. Medarbejderens handling simuleres i Swagger.
 
 ### Anti-Corruption Layer (ACL)
 
@@ -52,7 +58,10 @@ flying-tiger-mvp/
 ├── application/                      # Application Services
 │   ├── submit_product_data.py
 │   ├── validate_product_data.py
-│   └── assess_product_anomaly.py
+│   ├── assess_product_anomaly.py
+│   ├── approve_product_submission.py
+│   ├── reject_product_submission.py
+│   └── publish_product_data.py
 ├── data/
 │   └── synthetic_product_data.csv
 ├── database/
@@ -105,10 +114,10 @@ git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
 
-Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For MySQL-versionen:
+Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For Human-in-the-loop-versionen:
 
 ```bash
-git switch feature/mysql-persistence
+git switch feature/human-in-the-loop
 ```
 
 Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
@@ -212,6 +221,9 @@ API'et kører lokalt i Python, mens databasen kører i Docker. Stop API'et med `
 | POST | `/submissions/product-tool` | Modtager simulerede Product Tool-data |
 | POST | `/submissions/{submission_id}/validate` | Gennemfører regelbaseret kvalitetssikring |
 | POST | `/submissions/{submission_id}/assess-anomaly` | Gennemfører ML-baseret anomalivurdering efter fejlfri validering |
+| POST | `/submissions/{submission_id}/approve` | Manuel godkendelse af en regelvalideret anomali |
+| POST | `/submissions/{submission_id}/reject` | Manuel afvisning af en indsendelse til gennemgang |
+| POST | `/submissions/{submission_id}/publish` | Intern publicering af godkendte produktdata |
 
 ### Eksempel på behandlingsflow i Swagger
 
@@ -234,9 +246,22 @@ API'et kører lokalt i Python, mens databasen kører i Docker. Stop API'et med `
 2. Kopiér `submission_id` fra HTTP 201-svaret (`received`).
 3. Anvend samme ID i `/validate`. Forvent HTTP 200, `validating` og ingen valideringsfejl.
 4. Anvend samme ID i `/assess-anomaly`. Forvent HTTP 200 og `approved` for dette normale produkt.
-5. Hent indsendelsen via `GET /submissions/{submission_id}`. Resultatet gemmes i MySQL.
+5. Anvend samme ID i `/publish` for intern publicering (HTTP 200, `published`).
+6. Hent indsendelsen via `GET /submissions/{submission_id}`. Resultatet gemmes i MySQL.
 
 HTTP 404 anvendes ved ukendte indsendelser, HTTP 409 ved ugyldige behandlingsforsøg og HTTP 422 ved teknisk ugyldige request-data. Regelbaserede valideringsfejl kan give HTTP 200 med status `pending_review`, fordi selve behandlingen er gennemført korrekt.
+
+## Human-in-the-loop og intern publicering
+
+De tre nye Application Services `ApproveProductSubmission`, `RejectProductSubmission` og `PublishProductData` henter aggregatet gennem Repository Port, aktiverer domænemetoden og gemmer resultatet. Forretningsreglerne ligger fortsat i Aggregate Root.
+
+| Handling | Forudsætning | Ny status | Domain Event |
+|---|---|---|---|
+| Manuel godkendelse | PENDING_REVIEW, gennemført fejlfri validering og anomaly score | APPROVED | ProductDataApproved |
+| Afvisning | PENDING_REVIEW | REJECTED | ProductDataRejected |
+| Publicering | APPROVED | PUBLISHED | ProductDataPublished |
+
+Medarbejderen kan acceptere en statistisk anomali, men kan ikke tilsidesætte obligatoriske valideringsfejl. Anomaly score og valideringsfejl bevares. Ugyldige handlinger returnerer HTTP 409, og ukendte indsendelser returnerer HTTP 404. Status og nye hændelser lagres atomisk i MySQL. Publicering er intern frigivelse, ikke overførsel til AX eller Product Tool.
 
 ## Machine Learning og anomalidetektion
 
@@ -348,6 +373,20 @@ Der er gennemført manuelle domæne-, mapping-, Repository- og Swagger-tests sam
 | Samlet integration af Application Services, MySQL og ML | Bestået |
 | Datalagring efter genstart af FastAPI og MySQL | Bestået |
 
+### Human-in-the-loop: manuelle API-tests
+
+| Testområde | Resultat |
+|---|---|
+| Manuel godkendelse af anomali (FT-11001) | HTTP 200, approved |
+| Afvisning af mangelfulde data (FT-11002) | HTTP 200, rejected |
+| Intern publicering (FT-11001) | HTTP 200, published |
+| Fem ugyldige handlinger på publicerede/afviste indsendelser | HTTP 409 |
+| Godkendelse af ukendt ID | HTTP 404 |
+| Godkendelse og publicering ved obligatoriske fejl (FT-11003) | HTTP 409, fortsat pending_review |
+| Kontrol af hændelseshistorik i MySQL | 7 + 5 + 4 = 16 forventede events, ingen ekstra events fra ugyldige handlinger |
+
+Resultaterne er verificeret manuelt i udviklingsmiljøet via Swagger og SQL. De udgør ikke en fuldstændig test af alle statustransitioner. En tidligere testindsendelse uden SKU blev bevaret som eksempel på mangelfulde data og indgår ikke i optællingen.
+
 ### Afvikling af integrationstests
 
 MySQL skal køre, `.env` skal være konfigureret, dependencies installeret og ML-modellen tilgængelig. Kør fra projektets rod i det virtuelle Python-miljø:
@@ -390,7 +429,8 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - [x] Permanent lagring af valideringsfejl og Domain Events
 - [x] Transaktioner, rollback og scriptbaserede MySQL-integrationstests
 - [x] MySQL integreret i REST API og genstartstest
-- [ ] Application Services og API til manuel godkendelse, afvisning og publicering
+- [x] Application Services og API til manuel godkendelse, afvisning og publicering
+- [x] Manuelle positive og negative tests af statustransitioner og eventhistorik
 - [ ] Event-Driven Integration og automatisk orkestrering
 - [ ] Power BI og analytisk datamodel
 - [ ] Containerisering af hele applikationen
@@ -402,7 +442,7 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 
 - Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Faktiske AX- og Product Tool-integrationer, sammenligning/sammenlægning af produktdata og automatisk synkronisering er ikke implementeret.
 - ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
-- Validering og anomalivurdering aktiveres manuelt gennem separate API-endpoints. Manuel gennemgang og publicering er endnu ikke eksponeret gennem API'et. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
+- Validering og anomalivurdering aktiveres manuelt gennem separate API-endpoints. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
 - Domain Events lagres i MySQL, men automatisk event-dispatch, message broker, leveringsgarantier og orkestrering er endnu ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
 - `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, database-migrations og backup/restore er ikke verificeret som del af den nuværende MVP.
 - Databasen er containeriseret, men FastAPI kører fortsat lokalt. Datalagring er verificeret ved genstart, ikke ved fuldstændig genskabelse af containeren eller tab af datavolumen.

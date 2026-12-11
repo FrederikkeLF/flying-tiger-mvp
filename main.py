@@ -26,6 +26,12 @@ from application.assess_product_anomaly import AssessProductAnomaly
 # Importerer den konkrete ML-adapter
 from infrastructure.ml.isolation_forest_adapter import IsolationForestAdapter
 
+# Importerer Application Services til manuel behandling
+# og publicering af produktindsendelser
+from application.approve_product_submission import ApproveProductSubmission
+from application.reject_product_submission import RejectProductSubmission
+from application.publish_product_data import PublishProductData
+
 # Initialiserer API-applikationen med navn, beskrivelse og versionsnummer
 app = FastAPI(
     title="Flying Tiger - Product Data Quality",
@@ -50,6 +56,12 @@ assess_product_anomaly_service = AssessProductAnomaly(
 # Tilknytter repository til vores Application Service
 # gennem Dependency Injection.
 submit_product_data = SubmitProductData(repository)
+
+# Tilknytter repository til vores nye Application Services
+# gennem Dependency Injection
+approve_product_submission = ApproveProductSubmission(repository)
+reject_product_submission = RejectProductSubmission(repository)
+publish_product_data = PublishProductData(repository)
 
 # Root-endpoint, som bekræfter, at API'et er tilgængeligt
 @app.get("/")
@@ -253,3 +265,108 @@ def assess_submission_anomaly(
             status_code=409,
             detail=str(error)
         )
+
+    # Endpoint til manuel godkendelse af produktindsendelser.
+# Forretningsreglerne håndhæves i Aggregate Root.
+@app.post(
+    "/submissions/{submission_id}/approve",
+    response_model=SubmissionResponse,
+    status_code=200,
+    responses={
+        404: {"description": "Produktindsendelsen findes ikke"},
+        409: {"description": "Manuel godkendelse er ikke tilladt"}
+    }
+)
+def approve_submission(
+    submission_id: str
+) -> SubmissionResponse:
+
+    try:
+        # Gennemfører manuel godkendelse
+        submission = approve_product_submission.execute(
+            submission_id
+        )
+
+    except LookupError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        ) from error
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        ) from error
+
+    return SubmissionResponse.from_domain(submission)
+
+
+# Endpoint til manuel afvisning af produktindsendelser.
+@app.post(
+    "/submissions/{submission_id}/reject",
+    response_model=SubmissionResponse,
+    status_code=200,
+    responses={
+        404: {"description": "Produktindsendelsen findes ikke"},
+        409: {"description": "Afvisning er ikke tilladt"}
+    }
+)
+def reject_submission(
+    submission_id: str
+) -> SubmissionResponse:
+
+    try:
+        # Gennemfører manuel afvisning
+        submission = reject_product_submission.execute(
+            submission_id
+        )
+
+    except LookupError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        ) from error
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        ) from error
+
+    return SubmissionResponse.from_domain(submission)
+
+
+# Endpoint til intern publicering af godkendte produktdata.
+@app.post(
+    "/submissions/{submission_id}/publish",
+    response_model=SubmissionResponse,
+    status_code=200,
+    responses={
+        404: {"description": "Produktindsendelsen findes ikke"},
+        409: {"description": "Publicering er ikke tilladt"}
+    }
+)
+def publish_submission(
+    submission_id: str
+) -> SubmissionResponse:
+
+    try:
+        # Frigiver godkendte produktdata til videre behandling
+        submission = publish_product_data.execute(
+            submission_id
+        )
+
+    except LookupError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        ) from error
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        ) from error
+
+    return SubmissionResponse.from_domain(submission)
