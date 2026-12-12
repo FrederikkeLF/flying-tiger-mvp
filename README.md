@@ -25,15 +25,15 @@ flowchart TD
     A[Simuleret AX / Product Tool] --> B[Anti-Corruption Layer]
     B --> C[SubmitProductData]
     C --> D[RECEIVED]
-    D --> E[ValidateProductData]
+    D -->|ProductDataReceived| E[ValidateProductData]
     E -->|Valideringsfejl| F[PENDING_REVIEW]
     E -->|Ingen fejl| G[VALIDATING]
-    G --> H[AssessProductAnomaly / Isolation Forest]
+    G -->|ProductDataValidated| H[AssessProductAnomaly / Isolation Forest]
     H -->|Anomali| F
     H -->|Ingen anomali| I[APPROVED]
     F -->|Manuel godkendelse ved fejlfri validering og ML-vurdering| I
     F -->|Manuel afvisning| K[REJECTED]
-    I -->|Publicering| L[PUBLISHED]
+    I -->|Automatisk publicering| L[PUBLISHED]
     C -.-> J[(MySQL)]
     E -.-> J
     H -.-> J
@@ -42,7 +42,7 @@ flowchart TD
     L -.-> J
 ```
 
-Validering og anomalivurdering aktiveres foreløbig manuelt gennem separate API-endpoints. Manuel godkendelse, afvisning og intern publicering er nu eksponeret gennem REST API'et. Medarbejderens handling simuleres i Swagger.
+Validering, anomalivurdering og intern publicering aktiveres automatisk af Event Worker. Manuel godkendelse og afvisning simuleres gennem Swagger. De eksisterende manuelle behandlingsendpoints bevares til kontrollerede tests med worker stoppet.
 
 ### Anti-Corruption Layer (ACL)
 
@@ -61,11 +61,18 @@ flying-tiger-mvp/
 │   ├── assess_product_anomaly.py
 │   ├── approve_product_submission.py
 │   ├── reject_product_submission.py
-│   └── publish_product_data.py
+│   ├── publish_product_data.py
+│   └── events/
+│       ├── __init__.py
+│       ├── event_dispatcher.py
+│       ├── event_handlers.py
+│       └── event_processor.py
 ├── data/
 │   └── synthetic_product_data.csv
 ├── database/
-│   └── schema.sql
+│   ├── schema.sql
+│   └── migrations/
+│       └── 001_event_processing.sql
 ├── domain/                           # Domænemodel, regler og Ports
 │   ├── product_data.py
 │   ├── product_submission.py
@@ -73,12 +80,14 @@ flying-tiger-mvp/
 │   ├── validation_service.py
 │   ├── domain_events.py
 │   ├── product_submission_repository.py
-│   └── anomaly_detection_service.py
+│   ├── anomaly_detection_service.py
+│   └── event_repository.py
 ├── infrastructure/
 │   ├── acl/                          # Translators til eksterne formater
 │   ├── database/
 │   │   ├── connection.py
-│   │   └── mysql_submission_repository.py
+│   │   ├── mysql_submission_repository.py
+│   │   └── mysql_event_repository.py
 │   ├── ml/
 │   │   ├── generate_training_data.py
 │   │   ├── train_anomaly_model.py
@@ -89,11 +98,14 @@ flying-tiger-mvp/
 ├── tests/
 │   ├── __init__.py
 │   ├── test_mysql_rollback.py
-│   └── test_mysql_integration.py
+│   ├── test_mysql_integration.py
+│   ├── test_event_retry.py
+│   └── test_event_dead_letter.py
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
 ├── main.py
+├── event_worker.py
 ├── requirements.txt
 └── README.md
 ```
@@ -114,10 +126,10 @@ git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
 
-Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For Human-in-the-loop-versionen:
+Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For Event-Driven-versionen:
 
 ```bash
-git switch feature/human-in-the-loop
+git switch feature/event-driven-integration
 ```
 
 Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
@@ -187,6 +199,16 @@ docker compose ps
 
 Kontrollér, at databasen er startet og har status `healthy`. MySQL initialiserer tabellerne fra `database/schema.sql` ved første opstart med et tomt datavolumen.
 
+### Opgradering af en eksisterende database
+
+Kun hvis `domain_events` stadig har de oprindelige fire kolonner: stop API og worker, tag en verificeret dump-sikkerhedskopi uden for repositoryet, og afvikl migrationen én gang fra projektets rod:
+
+```bash
+docker compose exec -T db sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD" flying_tiger' < database/migrations/001_event_processing.sql
+```
+
+Kontrollér `DESCRIBE domain_events`, rækkeantal og event-status før og efter. Historiske events markeres som `processed` for at undgå automatisk genbehandling; dette er ikke dokumentation for faktisk worker-behandling. Nye events får `pending`. Migrationen er ikke idempotent. Nye installationer anvender det opdaterede schema og skal ikke køre migrationen. MySQL DDL kan ikke generelt rulles tilbage med en almindelig transaktionsrollback.
+
 ### 6. Klargør ML-modellen
 
 Den trænede model skal være tilgængelig i `models/anomaly_model.joblib`, når API'et startes. Modellen kan genskabes med følgende kommandoer:
@@ -206,7 +228,17 @@ python -m uvicorn main:app --reload --port 8001
 
 Swagger-dokumentation: [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
 
-API'et kører lokalt i Python, mens databasen kører i Docker. Stop API'et med `Ctrl+C`. Databasen kan stoppes med `docker compose stop db`. Undgå `docker compose down -v`, medmindre det er hensigten at slette projektets datavolumen og indhold.
+### 8. Start Event Worker
+
+Åbn en anden terminal i projektets rod med det virtuelle miljø aktiveret:
+
+```bash
+python event_worker.py
+```
+
+Kør kun én worker. Den indlæser ML-modellen og poller MySQL med to sekunders pause mellem behandlingsrunder. Stop worker med `Ctrl+C`.
+
+API'et og worker kører lokalt i separate Python-processer, mens databasen kører i Docker. Stop API'et med `Ctrl+C`. Databasen kan stoppes med `docker compose stop db`. Undgå `docker compose down -v`, medmindre det er hensigten at slette projektets datavolumen og indhold.
 
 ## API-endpoints
 
@@ -244,10 +276,9 @@ API'et kører lokalt i Python, mens databasen kører i Docker. Stop API'et med `
 ```
 
 2. Kopiér `submission_id` fra HTTP 201-svaret (`received`).
-3. Anvend samme ID i `/validate`. Forvent HTTP 200, `validating` og ingen valideringsfejl.
-4. Anvend samme ID i `/assess-anomaly`. Forvent HTTP 200 og `approved` for dette normale produkt.
-5. Anvend samme ID i `/publish` for intern publicering (HTTP 200, `published`).
-6. Hent indsendelsen via `GET /submissions/{submission_id}`. Resultatet gemmes i MySQL.
+3. Lad worker behandle hændelserne automatisk. Kald ikke `/validate`, `/assess-anomaly` eller `/publish` manuelt.
+4. Hent indsendelsen via `GET /submissions/{submission_id}`. Forvent `published` efter nogle sekunder for dette normale produkt. Ved valideringsfejl eller anomali forventes `pending_review`.
+5. En regelvalideret anomali kan godkendes via `/approve`, hvorefter worker publicerer internt. Afvisning via `/reject` stopper behandlingen. Obligatoriske valideringsfejl kan ikke tilsidesættes.
 
 HTTP 404 anvendes ved ukendte indsendelser, HTTP 409 ved ugyldige behandlingsforsøg og HTTP 422 ved teknisk ugyldige request-data. Regelbaserede valideringsfejl kan give HTTP 200 med status `pending_review`, fordi selve behandlingen er gennemført korrekt.
 
@@ -325,6 +356,11 @@ erDiagram
         char submission_id FK
         varchar event_type
         datetime occurred_at
+        enum processing_status
+        datetime processed_at
+        int attempt_count
+        varchar last_error
+        datetime next_retry_at
     }
 ```
 
@@ -344,7 +380,57 @@ MySQL-adapteren anvendes nu i REST API'et uden ændringer i de eksisterende Appl
 
 `save()` anvender UPSERT til oprettelse eller opdatering af en produktindsendelse. Produktdata, valideringsfejl og ventende Domain Events gemmes i én samlet databasetransaktion. Ved fejl foretages rollback, og ventende events bevares i aggregatet. Efter vellykket commit tømmes listen over ventende events.
 
-Event ID er Primary Key og understøtter beskyttelse mod eventdubletter. Domain Events lagres permanent til sporbarhed, men videreformidles endnu ikke gennem en message broker. Lagring af hændelser er ikke i sig selv Event-Driven Integration eller Event Sourcing.
+Event ID er Primary Key og understøtter beskyttelse mod eventdubletter. Hændelser lagres atomisk med aggregatet og fungerer også som en persistent databasebaseret event-kø. Dette er et outbox-lignende mønster, ikke Event Sourcing eller en ekstern message broker.
+
+## Event-Driven Integration
+
+`event_worker.py` fungerer som separat Composition Root. `MySQLEventRepository` implementerer `EventRepository`, `EventProcessor` koordinerer behandling og fejl, og `EventDispatcher` aktiverer registrerede handlers. Handlers genbruger eksisterende Application Services. API og worker kommunikerer indirekte gennem MySQL (Temporal Decoupling).
+
+```mermaid
+flowchart TD
+    A[REST API] --> B[(MySQL: produktdata og events)]
+    B -->|Polling| C[Event Worker]
+    C --> D[Event Processor]
+    D --> E[Event Dispatcher]
+    E --> F[Validation Handler]
+    E --> G[Anomaly Handler]
+    E --> H[Publication Handler]
+    F --> I[Application Services]
+    G --> I
+    H --> I
+    I -->|Atomisk lagring af tilstand og nye events| B
+    D -->|Behandlingstilstand| B
+```
+
+| Hændelse | Handler / handling |
+|---|---|
+| ProductDataReceived | ValidationHandler: regelbaseret validering |
+| ProductDataValidated | AnomalyHandler: ML ved fejlfri validering |
+| ProductDataApproved | PublicationHandler: intern publicering |
+| Øvrige hændelser | Ingen automatisk handling; registreres som behandlet |
+
+### Behandlingstilstand og robusthed
+
+| Felt | Betydning |
+|---|---|
+| processing_status | pending, processed, failed eller dead_letter |
+| processed_at | UTC-tidspunkt for afsluttet behandling |
+| attempt_count | Antal registrerede mislykkede forsøg |
+| last_error | Seneste behandlingsfejl |
+| next_retry_at | Tidspunkt for næste forsøg |
+
+Worker henter op til 100 hændelser pr. runde. Handlerfejl medfører retry efter 10 sekunder; efter tre registrerede fejl isoleres eventet som `dead_letter`. Hændelsen bevares til manuel undersøgelse. Succes markeres først efter handlerens gennemførelse. Hvis markeringen fejler, kan samme event leveres igen. Statuskontroller i handlers beskytter mod gentagen sekventiel behandling. Dette er ikke en exactly-once-garanti. Én worker og ingen samtidige manuelle ændringer af samme indsendelse er forudsætninger.
+
+Historiske events fra migrationen kan have `processed` uden `processed_at`. De er undtaget fra automatisk behandling. Der er ikke implementeret automatisk genbehandling af dead letters eller en separat broker.
+
+### Teknisk automatiseringsgrad
+
+| Scenarie | Manuelle POST-requests før | Efter | Reduktion |
+|---|---:|---:|---:|
+| Normalt produkt | 4 | 1 | 75 % |
+| Accepteret anomali | 5 | 2 | 60 % |
+
+Tallene beskriver MVP'ens API-flow, ikke målte tids- eller omkostningsbesparelser i Flying Tigers faktiske proces.
 
 ### Sikkerhed
 
@@ -387,6 +473,22 @@ Der er gennemført manuelle domæne-, mapping-, Repository- og Swagger-tests sam
 
 Resultaterne er verificeret manuelt i udviklingsmiljøet via Swagger og SQL. De udgør ikke en fuldstændig test af alle statustransitioner. En tidligere testindsendelse uden SKU blev bevaret som eksempel på mangelfulde data og indgår ikke i optællingen.
 
+### Event-drevet behandling: verificerede scenarier
+
+| Test | Resultat i lokalt udviklingsmiljø |
+|---|---|
+| FT-12001: mangelfulde data | Automatisk pending_review, 4 events |
+| FT-12002: anomali og manuel godkendelse | Automatisk publicering efter godkendelse, 7 events |
+| FT-12003: normalt produkt | Automatisk published, 5 events |
+| Samlet kontrol i MySQL | 16 forventede behandlede events |
+| FT-12004: worker stoppet og genstartet | Pending bevaret, derefter published |
+| Gentagen levering af tre events på FT-12004 | Fortsat 5 events, ingen ekstra domænehændelser |
+| Simuleret midlertidig handlerfejl | Retry efter 10 sekunder, processed efter andet forsøg |
+| Simuleret permanent handlerfejl | Dead letter efter tre fejl, ingen fjerde behandling |
+| Database-migration | Eksisterende rækkeantal bevaret; nye kolonner og indeks verificeret |
+
+Testresultater er baseret på gennemførte lokale tests. RetryTestEvent og DeadLetterTestEvent er syntetiske tekniske testhændelser og skal udelades fra almindelige forretnings-KPI'er. Tidsforskellen mellem created_at og updated_at kan inkludere manuel ventetid.
+
 ### Afvikling af integrationstests
 
 MySQL skal køre, `.env` skal være konfigureret, dependencies installeret og ML-modellen tilgængelig. Kør fra projektets rod i det virtuelle Python-miljø:
@@ -396,6 +498,15 @@ python -m tests.test_mysql_rollback
 python -m tests.test_mysql_integration
 ```
 
+Stop den almindelige worker under disse tests for at undgå samtidige statusændringer. Event-testene kræver en tom aktiv event-kø og de lokale testdata (herunder FT-12004). Anvend kun udviklingsdatabasen. Kør:
+
+```bash
+python -m tests.test_event_retry
+python -m tests.test_event_dead_letter
+```
+
+Testene fremprovokerer bevidst handlerfejl og bevarer tekniske testevents. Kontrollér forudsætningerne i testfilerne før afvikling; de er endnu ikke en selvstændig CI-testpakke.
+
 Rollback-testen anvender en rigtig databaseforbindelse og simulerer en fejl under event-lagring med mocking. Den kontrollerer tilbageførsel af produktindsendelsen, valideringsfejl og hændelser samt bevarelse af ventende events.
 
 Integrationstesten gennemfører modtagelse, validering, faktisk ML-baseret anomalivurdering og hentning gennem en ny Repository-instans. Den opretter en ny syntetisk testindsendelse ved hver afvikling; anvend derfor kun udviklings-/testdatabasen.
@@ -403,7 +514,7 @@ Integrationstesten gennemfører modtagelse, validering, faktisk ML-baseret anoma
 Python-syntaks kan kontrolleres med:
 
 ```bash
-python -m compileall domain application infrastructure api tests main.py
+python -m compileall domain application infrastructure api tests main.py event_worker.py
 ```
 
 Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
@@ -431,7 +542,9 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - [x] MySQL integreret i REST API og genstartstest
 - [x] Application Services og API til manuel godkendelse, afvisning og publicering
 - [x] Manuelle positive og negative tests af statustransitioner og eventhistorik
-- [ ] Event-Driven Integration og automatisk orkestrering
+- [x] Event-Driven Integration og automatisk orkestrering
+- [x] Database-migration, Event Repository og separat Event Worker
+- [x] Test af genstart, sekventiel idempotency, retry og dead letter
 - [ ] Power BI og analytisk datamodel
 - [ ] Containerisering af hele applikationen
 - [ ] Udvidet automatiseret testdækning
@@ -442,10 +555,10 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 
 - Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Faktiske AX- og Product Tool-integrationer, sammenligning/sammenlægning af produktdata og automatisk synkronisering er ikke implementeret.
 - ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
-- Validering og anomalivurdering aktiveres manuelt gennem separate API-endpoints. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
-- Domain Events lagres i MySQL, men automatisk event-dispatch, message broker, leveringsgarantier og orkestrering er endnu ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
-- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, database-migrations og backup/restore er ikke verificeret som del af den nuværende MVP.
-- Databasen er containeriseret, men FastAPI kører fortsat lokalt. Datalagring er verificeret ved genstart, ikke ved fuldstændig genskabelse af containeren eller tab af datavolumen.
+- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
+- Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
+- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiserede database-migrations og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
+- Databasen er containeriseret, men FastAPI og Event Worker kører fortsat lokalt. Datalagring er verificeret ved genstart, ikke ved fuldstændig genskabelse af containeren eller tab af datavolumen.
 - Power BI, fuld containerisering og CI/CD er endnu ikke færdigimplementeret.
 
 ## Gruppemedlemmer
