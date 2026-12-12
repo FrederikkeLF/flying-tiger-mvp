@@ -1,0 +1,77 @@
+name: Staging Deployment
+
+# Et manuelt oprettet Git-tag udløser deployment før merge til main.
+on:
+  push:
+    tags:
+      - 'deploy-staging-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flying-tiger-staging
+  cancel-in-progress: false
+
+jobs:
+  verify-ci:
+    name: Verify successful CI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Verify CI for exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
+            --jq '.workflow_runs | map(select(.head_branch == "feature/ci-cd" or .head_branch == "main")) | length' \
+            | grep -Eq '^[1-9][0-9]*$'
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: verify-ci
+    runs-on: [self-hosted, macOS, ARM64, ft-staging-demo]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout verified commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Deploy published image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(whoami)" = ftdeployment
+          TARGET="$HOME/flying-tiger-staging"
+          test -f "$TARGET/.env.staging"
+          test "$(stat -f '%Lp' "$TARGET/.env.staging")" = 600
+          REPO="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          TAG="$REPO:sha-$GITHUB_SHA"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          docker pull --platform linux/amd64 "$TAG"
+          APP_IMAGE=$(docker image inspect "$TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$REPO@sha256:" | head -n 1)
+          test -n "$APP_IMAGE"
+          export APP_IMAGE
+          mkdir -p "$TARGET/database"
+          cp docker-compose.deploy.yml "$TARGET/docker-compose.deploy.yml"
+          cp database/schema.sql "$TARGET/database/schema.sql"
+          cd "$TARGET"
+          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml config --quiet
+          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml up -d --no-build --wait --wait-timeout 180
+          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml ps
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/health
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/submissions >/dev/null
+          printf '%s\n' "$APP_IMAGE" > deployed-image.txt
+          printf '\nDeployment verified: %s\n' "$APP_IMAGE"

@@ -1,6 +1,8 @@
 # Anvend et officielt, minimalt Python-image
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.source="https://github.com/FrederikkeLF/flying-tiger-mvp"
+
 # Undgå generering af .pyc-filer og buffering af logs
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
