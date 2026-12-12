@@ -103,6 +103,8 @@ flying-tiger-mvp/
 │   └── test_event_dead_letter.py
 ├── .env.example
 ├── .gitignore
+├── .dockerignore
+├── Dockerfile
 ├── docker-compose.yml
 ├── main.py
 ├── event_worker.py
@@ -118,6 +120,45 @@ flying-tiger-mvp/
 - Python 3.12 (udviklingen er gennemført med Python 3.12.6).
 - Docker Desktop eller tilsvarende Docker Engine med Docker Compose.
 - Ledige lokale porte 8001 (API) og 3307 (MySQL), eller tilpasset konfiguration.
+
+### Anbefalet opstart med Docker Compose
+
+Hele applikationen er containeriseret og består af tre services: FastAPI, Event Worker og MySQL.
+
+Klon repositoryet, og anvend `feature/containerization`, indtil ændringerne er merget til main.
+
+Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder.
+
+Start Docker Desktop, og kør følgende fra projektets rodmappe:
+
+```bash
+docker compose up -d --build
+```
+
+Kontrollér containerne:
+
+```bash
+docker compose ps
+```
+
+Swagger er tilgængelig på http://127.0.0.1:8001/docs.
+
+Logs kan undersøges med:
+
+```bash
+docker compose logs --tail=30 api
+docker compose logs --tail=30 worker
+```
+
+Hele applikationen kan stoppes med:
+
+```bash
+docker compose down
+```
+
+Det permanente datavolumen bevares. Anvend ikke `docker compose down -v`, medmindre databasen bevidst skal slettes.
+
+De efterfølgende instruktioner beskriver alternativ lokal Python-afvikling. Lokal afvikling må ikke kombineres med en aktiv containeriseret Event Worker.
 
 ### 1. Klon repository
 
@@ -443,6 +484,68 @@ Tallene beskriver MVP'ens API-flow, ikke målte tids- eller omkostningsbesparels
 
 Dette er en lokal udviklingsopsætning og ikke en fuldstændig produktionssikkerhedsløsning.
 
+## Containerisering og Docker Architecture
+
+Applikationen anvender Docker Compose til koordinering af tre separate containere.
+
+| Service | Container | Formål |
+|---|---|---|
+| api | flying-tiger-api | FastAPI og REST API |
+| worker | flying-tiger-worker | Automatisk event-behandling |
+| db | flying-tiger-db | MySQL og permanent datalagring |
+
+API og Event Worker anvender samme Docker Image baseret på Python 3.12-slim, men afvikles som separate processer med forskellige startkommandoer.
+
+```mermaid
+flowchart TD
+    U[Swagger / API Client]
+    subgraph Docker Compose
+        A[FastAPI Container]
+        W[Event Worker Container]
+        D[(MySQL Container)]
+        A -->|db:3306| D
+        W -->|db:3306| D
+    end
+    U -->|127.0.0.1:8001| A
+    D --> V[(Persistent Volume)]
+```
+
+### Docker Networking
+
+API og Event Worker kommunikerer med MySQL gennem Docker Compose-netværket. Servicenavnet `db` fungerer som internt hostname.
+
+Den eksisterende databaseadapter understøtter både lokal og containeriseret afvikling gennem miljøvariabler uden ændringer i applikationskoden.
+
+### Sikkerhed og drift
+
+- API og Event Worker afvikles med en bruger uden root-rettigheder.
+- `.dockerignore` udelader lokale miljøvariabler, Git-historik og udviklingsfiler fra build context.
+- Databaseoplysninger tilføres ved opstart gennem miljøvariabler.
+- API og Worker modtager ikke MySQLs root-adgangskode.
+- API og MySQL eksponeres kun på computerens lokale loopback-adresse.
+- API og Worker afventer MySQLs health check ved opstart.
+- API og MySQL har health checks.
+- Containerne anvender restart-politikken `unless-stopped`.
+- MySQL-data bevares i det navngivne Docker Volume `mysql_data`.
+
+Containeriseringen understøtter Separation of Concerns, Infrastructure as Code, Reproducibility, Portability og Recoverability.
+
+### Verificerede containertests
+
+| Test | Resultat |
+|---|---|
+| Docker Compose-konfiguration | Bestået |
+| Build af Docker Image | Bestået |
+| Opstart af alle tre containere | Bestået |
+| Kommunikation gennem Docker Network | Bestået |
+| Adgang til Swagger | Bestået |
+| Hentning af eksisterende produktdata | Bestået |
+| Automatisk behandlingsflow for FT-13001 | Bestået, published |
+| Fjernelse og genskabelse af containere | Bestået |
+| Permanent datalagring efter genskabelse | Bestået |
+
+Testene er gennemført i det lokale udviklingsmiljø. Containerisering er ikke i sig selv dokumentation for ekstern deployment eller produktionsparathed.
+
 ## Test og kvalitetssikring
 
 Der er gennemført manuelle domæne-, mapping-, Repository- og Swagger-tests samt scriptbaserede integrationstests i det lokale udviklingsmiljø.
@@ -546,7 +649,10 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - [x] Database-migration, Event Repository og separat Event Worker
 - [x] Test af genstart, sekventiel idempotency, retry og dead letter
 - [ ] Power BI og analytisk datamodel
-- [ ] Containerisering af hele applikationen
+- [x] Containerisering af hele applikationen
+- [x] Docker Networking og miljøvariabler
+- [x] Containeriseret integrationstest
+- [x] Permanent datalagring efter genskabelse af containere
 - [ ] Udvidet automatiseret testdækning
 - [ ] CI/CD, build og deployment
 - [ ] Afsluttende dokumentation
@@ -558,8 +664,14 @@ Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumente
 - Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
 - Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
 - `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiserede database-migrations og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
-- Databasen er containeriseret, men FastAPI og Event Worker kører fortsat lokalt. Datalagring er verificeret ved genstart, ikke ved fuldstændig genskabelse af containeren eller tab af datavolumen.
-- Power BI, fuld containerisering og CI/CD er endnu ikke færdigimplementeret.
+- Hele applikationen er containeriseret og testet lokalt.
+  Ekstern deployment er endnu ikke gennemført.
+- Datalagring er verificeret ved genskabelse af containere
+  med bevaret datavolumen, men ikke ved tab af datavolumen.
+- API-health check verificerer tilgængelighed, men ikke
+  database-readiness. Worker har ikke selvstændig health check.
+- Power BI, udvidet automatiseret testdækning og CI/CD
+  er endnu ikke færdigimplementeret.
 
 ## Gruppemedlemmer
 
