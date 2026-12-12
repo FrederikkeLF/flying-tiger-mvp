@@ -3,6 +3,7 @@
 #
 # Kørsel fra projektets rodmappe:
 #   python -m evaluation.evaluate_model
+import argparse
 import json
 from pathlib import Path
 
@@ -23,9 +24,12 @@ from infrastructure.ml.isolation_forest_adapter import IsolationForestAdapter
 from infrastructure.ml.per_type_isolation_forest_adapter import (
     PerTypeIsolationForestAdapter
 )
+from infrastructure.ml.derived_feature_isolation_forest_adapter import (
+    DerivedFeatureIsolationForestAdapter
+)
 
 
-RESULTS_DIR = Path(__file__).resolve().parent / "results"
+DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 
 # Kører modellen på hver række og tilføjer modellens resultat
@@ -83,7 +87,8 @@ def compute_metrics(result: pd.DataFrame) -> dict:
 
 
 # Evaluerer én model og returnerer resultater og nøgletal
-def evaluate(name: str, adapter, dataset: pd.DataFrame) -> dict:
+def evaluate(name: str, adapter, dataset: pd.DataFrame,
+             results_dir: Path) -> dict:
     result = predict(dataset, adapter)
     metrics = compute_metrics(result)
 
@@ -101,49 +106,68 @@ def evaluate(name: str, adapter, dataset: pd.DataFrame) -> dict:
     )
 
     # Gemmer rækkeniveau-resultater, så de kan versionsstyres
-    result.to_csv(RESULTS_DIR / f"predictions_{name}.csv", index=False)
+    result.to_csv(results_dir / f"predictions_{name}.csv", index=False)
     return metrics
 
 
-def main() -> None:
-    # Indlæser testdata med facit
-    dataset = pd.read_csv(EVALUATION_DATA_PATH)
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Sammenligner den fælles model (baseline) med modellen pr. produkttype
-    all_metrics = {
-        "baseline": evaluate("baseline", IsolationForestAdapter(), dataset),
-        "per_type": evaluate("per_type", PerTypeIsolationForestAdapter(), dataset)
+# Modeller, der sammenlignes. Navnet bruges i filnavne og tabeller.
+def model_candidates() -> dict:
+    return {
+        "baseline": IsolationForestAdapter(),
+        "per_type": PerTypeIsolationForestAdapter(),
+        "derived": DerivedFeatureIsolationForestAdapter(per_type=False),
+        "derived_per_type": DerivedFeatureIsolationForestAdapter(per_type=True)
     }
-    (RESULTS_DIR / "metrics.json").write_text(
+
+
+def main() -> None:
+    # Datafil og resultatmappe kan angives, så nye testsæt kan evalueres
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", type=Path, default=EVALUATION_DATA_PATH)
+    parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
+    args = parser.parse_args()
+
+    # Indlæser testdata med facit
+    dataset = pd.read_csv(args.data)
+    args.results_dir.mkdir(parents=True, exist_ok=True)
+
+    # Evaluerer alle modeller på det samme testsæt
+    all_metrics = {
+        name: evaluate(name, adapter, dataset, args.results_dir)
+        for name, adapter in model_candidates().items()
+    }
+    (args.results_dir / "metrics.json").write_text(
         json.dumps(all_metrics, indent=2), encoding="utf-8"
     )
 
+    names = list(all_metrics)
+    header = "".join(f"{n:>18}" for n in names)
+
     # Udskriver sammenligningen i terminalen
     print("=== Evaluering af Isolation Forest ===")
-    print(f"Indsendelser: {len(dataset)} "
+    print(f"Datasæt: {args.data.name}, indsendelser: {len(dataset)} "
           f"(forventede anomalier: {int(dataset['expected_anomaly'].sum())})\n")
-    print(f"{'Metrik':<22}{'Baseline':>10}{'Pr. type':>10}")
+    print(f"{'Metrik':<22}{header}")
     for key in ["accuracy", "precision", "recall", "f1",
                 "false_positive_rate", "roc_auc", "pr_auc"]:
-        print(f"{key:<22}{all_metrics['baseline'][key]:>10.3f}"
-              f"{all_metrics['per_type'][key]:>10.3f}")
+        print(f"{key:<22}" + "".join(
+            f"{all_metrics[n][key]:>18.3f}" for n in names))
     for label in ["TP", "FP", "FN", "TN"]:
-        print(f"{label:<22}{all_metrics['baseline']['confusion_matrix'][label]:>10}"
-              f"{all_metrics['per_type']['confusion_matrix'][label]:>10}")
+        print(f"{label:<22}" + "".join(
+            f"{all_metrics[n]['confusion_matrix'][label]:>18}" for n in names))
 
     print("\nRecall pr. fejltype:")
-    for name in all_metrics["baseline"]["recall_by_anomaly_type"]:
-        b = all_metrics["baseline"]["recall_by_anomaly_type"][name]
-        p = all_metrics["per_type"]["recall_by_anomaly_type"][name]
-        print(f"{name:<22}{b:>10.2f}{p:>10.2f}")
+    for t in all_metrics[names[0]]["recall_by_anomaly_type"]:
+        print(f"{t:<22}" + "".join(
+            f"{all_metrics[n]['recall_by_anomaly_type'][t]:>18.2f}"
+            for n in names))
 
     print("\nFalsk-positiv-rate pr. produkttype:")
-    for name in all_metrics["baseline"]["false_positive_rate_by_product_type"]:
-        b = all_metrics["baseline"]["false_positive_rate_by_product_type"][name]
-        p = all_metrics["per_type"]["false_positive_rate_by_product_type"][name]
-        print(f"{name:<22}{b:>10.2f}{p:>10.2f}")
-    print("\nResultater gemt i:", RESULTS_DIR)
+    for t in all_metrics[names[0]]["false_positive_rate_by_product_type"]:
+        print(f"{t:<22}" + "".join(
+            f"{all_metrics[n]['false_positive_rate_by_product_type'][t]:>18.2f}"
+            for n in names))
+    print("\nResultater gemt i:", args.results_dir)
 
 
 if __name__ == "__main__":

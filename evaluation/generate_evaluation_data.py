@@ -1,5 +1,6 @@
 # Importerer biblioteker til datagenerering
 import numpy as np
+import argparse
 import pandas as pd
 from pathlib import Path
 
@@ -67,8 +68,8 @@ def apply_anomaly(rng, anomaly_type, values):
 
 
 # Genererer evalueringsdatasættet med kendt facit (expected_anomaly)
-def generate_evaluation_data() -> pd.DataFrame:
-    rng = np.random.default_rng(SEED)
+def generate_evaluation_data(seed: int = SEED) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
     records = []
 
     for product_type, means in PRODUCT_PROFILES.items():
@@ -107,11 +108,19 @@ def generate_evaluation_data() -> pd.DataFrame:
 
 
 if __name__ == "__main__":
-    dataset = generate_evaluation_data()
-    EVALUATION_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    dataset.to_csv(EVALUATION_DATA_PATH, index=False)
 
-    print("Evalueringsdatasæt genereret.")
+    # Seed og filnavn kan angives, så nye uafhængige testsæt kan genereres.
+    # Uden argumenter genereres det oprindelige testsæt (seed 2025).
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--output", type=Path, default=EVALUATION_DATA_PATH)
+    args = parser.parse_args()
+
+    dataset = generate_evaluation_data(args.seed)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    dataset.to_csv(args.output, index=False)
+
+    print("Evalueringsdatasæt genereret (seed:", args.seed, ")")
     print("Antal indsendelser:", len(dataset))
     print(dataset["expected_anomaly"].value_counts().to_string())
-    print("Gemt i:", EVALUATION_DATA_PATH)
+    print("Gemt i:", args.output)

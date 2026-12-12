@@ -12,12 +12,18 @@ sammenlignes med det forventede.
 | `data/evaluation_product_data.csv` | Testdata (250 indsendelser, seed 2025) med facit |
 | `evaluation/generate_evaluation_data.py` | Genererer testdatasættet |
 | `evaluation/evaluate_model.py` | Kører modellen og beregner metrikker |
+| `data/evaluation_product_data_v2.csv` | Nyt, uafhængigt testsæt (250 indsendelser, seed 3001) |
+| `infrastructure/ml/derived_features.py` | Afledte features (log, volumen, densitet, proportioner) |
+| `infrastructure/ml/train_derived_feature_models.py` | Træner fælles model og model pr. type på afledte features |
+| `infrastructure/ml/derived_feature_isolation_forest_adapter.py` | Adapter til modeller med afledte features |
+| `models/anomaly_derived_models.joblib` | De trænede modeller med afledte features |
 | `infrastructure/ml/train_per_type_models.py` | Træner én Isolation Forest pr. produkttype |
 | `infrastructure/ml/per_type_isolation_forest_adapter.py` | Adapter, der vælger model ud fra `category` |
 | `models/anomaly_models_by_type.joblib` | De trænede modeller pr. produkttype |
 | `evaluation/results/predictions_baseline.csv` | Fælles models resultat pr. indsendelse |
 | `evaluation/results/predictions_per_type.csv` | Model-pr.-type resultat pr. indsendelse |
-| `evaluation/results/metrics.json` | Nøgletal for begge modeller |
+| `evaluation/results/metrics.json` | Nøgletal for alle fire modeller (testsæt 1) |
+| `evaluation/results/v2/` | Resultater for alle fire modeller på testsæt 2 |
 
 ## Sådan er testdata genereret
 
@@ -60,15 +66,27 @@ python -m pip install joblib==1.6.0 numpy==2.5.5 pandas==3.1.2 \
 
 python -m evaluation.generate_evaluation_data         # laver testdatasættet
 python -m infrastructure.ml.train_per_type_models     # (valgfri) gentræner modeller pr. type
-python -m evaluation.evaluate_model                   # kører evalueringen
+python -m infrastructure.ml.train_derived_feature_models  # (valgfri) gentræner modeller med afledte features
+python -m evaluation.evaluate_model                   # evaluerer på testsæt 1 (seed 2025)
+
+# Nyt, uafhængigt testsæt (seed 3001) og evaluering heraf
+python -m evaluation.generate_evaluation_data --seed 3001 --output data/evaluation_product_data_v2.csv
+python -m evaluation.evaluate_model --data data/evaluation_product_data_v2.csv --results-dir evaluation/results/v2
 ```
 
-Evalueringen sammenligner to modeller:
+Evalueringen sammenligner fire modeller:
 - **Baseline:** én fælles model, `models/anomaly_model.joblib`
   (gentrænes med `python -m infrastructure.ml.train_anomaly_model`).
 - **Pr. type:** én model pr. produkttype, `models/anomaly_models_by_type.joblib`.
   Typen aflæses i `ProductData.category`. Ukendt kategori falder tilbage til
   den fælles model.
+- **Afledte features:** Fælles model på log-transformerede mål samt volumen,
+  densitet (vægt/volumen) og proportioner (højde/længde, bredde/længde).
+- **Afledte features pr. type:** Samme features med én model pr. produkttype.
+
+Alle modeller bruger samme hyperparametre (100 træer, `contamination=0.05`,
+`random_state=42`) og samme træningsdata, så forskelle skyldes features og
+opdeling pr. type.
 
 ## Metrikker
 
@@ -100,28 +118,65 @@ Recall pr. fejltype:
 | `weight_too_high` | 0,90 | 0,70 |
 | `weight_too_low` | 0,50 | 0,40 |
 
+### Testsæt 2 (nyt, seed 3001)
+
+Afledte features blev valgt på forhånd ud fra observationerne fra testsæt 1
+og er ikke justeret efter resultaterne. Alle fire modeller blev evalueret på
+det nye sæt.
+
+| Metrik | Baseline | Pr. type | Afledte | Afledte pr. type |
+|---|---|---|---|---|
+| Accuracy | 0,94 | 0,93 | 0,93 | 0,92 |
+| Precision | 0,88 | 0,81 | 0,82 | 0,80 |
+| Recall | 0,84 | 0,84 | 0,84 | 0,82 |
+| F1 | 0,86 | 0,82 | 0,83 | 0,81 |
+| Falsk-positiv-rate | 3,0 % | 5,0 % | 4,5 % | 5,0 % |
+| ROC-AUC | 0,975 | 0,973 | 0,978 | 0,976 |
+| PR-AUC | 0,94 | 0,92 | 0,94 | 0,92 |
+| TP / FP / FN / TN | 42 / 6 / 8 / 194 | 42 / 10 / 8 / 190 | 42 / 9 / 8 / 191 | 41 / 10 / 9 / 190 |
+
+F1 på testsæt 1 for sammenligning: baseline 0,85, pr. type 0,79,
+afledte 0,85, afledte pr. type 0,74.
+
+Recall pr. fejltype på testsæt 2:
+
+| Fejltype | Baseline | Pr. type | Afledte | Afledte pr. type |
+|---|---|---|---|---|
+| `moderate_deviation` | 0,90 | 1,00 | 0,90 | 1,00 |
+| `unit_error_mm` | 1,00 | 1,00 | 1,00 | 1,00 |
+| `swapped_dimensions` | 0,90 | 1,00 | 0,90 | 1,00 |
+| `weight_too_high` | 0,90 | 0,70 | 0,70 | 0,50 |
+| `weight_too_low` | 0,50 | 0,50 | 0,70 | 0,60 |
+
 ## Konklusion
 
-Den første evaluering pegede på, at modellen manglede produkttype som
-kontekst. Hypotesen var, at en model pr. type ville løfte recall for
-vægtfejl. **Det blev ikke bekræftet:**
+Hypoteserne var, at produkttype og afledte features ville løfte recall for
+vægtfejl. **Ingen af dem blev bekræftet, og resultatet er det samme på begge
+testsæt:**
 
-- Modellen pr. type finder alle ombyttede mål (0,80 til 1,00) og har færre
-  falske positiver for Storage Box (12 % til 7 %).
-- Til gengæld er recall for vægtfejl uændret eller lavere, og samlet F1 er
-  lavere (0,85 til 0,79) på grund af flere falske positiver (7 til 13).
-- Forskellen på 6 falske positiver bygger på kun 40 normale indsendelser pr.
-  type, så den er behæftet med usikkerhed. Konklusionen er, at modellen pr.
-  type **ikke er en klar forbedring**. Den fælles model er fortsat baseline.
+- Den fælles baseline-model har højest eller næsthøjest F1 på begge sæt
+  (0,85 og 0,86). Ingen variant er konsekvent bedre.
+- Model pr. type finder alle ombyttede mål, men giver flere falske positiver.
+- Afledte features giver ingen stabil gevinst: F1 er 0,85 på sæt 1 og 0,83 på
+  sæt 2, mod baseline 0,85 og 0,86. `weight_too_low` stiger (0,50 til 0,70),
+  men `weight_too_high` falder (0,90 til 0,70) på sæt 2.
+- ROC-AUC er 0,97–0,98 for alle modeller. Modellernes rangering af
+  anomalier er altså god, og forskellene ligger i tærskelværdien og i
+  tilfælde tæt på grænsen.
+- Forskellene er små (få indsendelser) og ligger inden for tilfældig
+  variation. De bør ikke fortolkes som, at en variant er dårligere, men
+  kun som, at ingen er påviseligt bedre.
 
-En mulig forklaring på de manglende vægtfejl er, at en Isolation Forest
-kun kan dele inden for træningsdataenes værdiområde. Et punkt, der afviger
-kraftigt i én af fire variable, får derfor ikke en markant højere score end
-træningsdataenes mest ekstreme punkter. Det er en hypotese, som ikke er testet.
+**Anbefaling:** Behold den fælles baseline-model. En mulig forklaring på de
+manglende vægtfejl er, at en Isolation Forest kun kan dele inden for
+træningsdataenes værdiområde, så et punkt langt uden for området ikke får en
+markant højere score end træningsdataenes mest ekstreme punkter. Det er en
+hypotese, som ikke er testet.
 
-Mulige næste skridt, som bør vurderes på et **nyt** datasæt (se nedenfor):
-afledte features (fx vægt pr. volumen), en lavere tærskel (`contamination`)
-eller en kombination med regelbaserede grænser pr. produkttype.
+Næste skridt, som skal valideres på et **tredje** nyt testsæt: justering af
+tærskelværdien (`contamination`) ud fra forretningens pris for falske
+positiver og negativer, eller regelbaserede grænser pr. produkttype oven på
+modellen.
 
 ## Begrænsninger
 
@@ -129,9 +184,9 @@ eller en kombination med regelbaserede grænser pr. produkttype.
 - Testsættet bruger samme produktprofiler som træningsdata, så resultatet
   er et optimistisk scenarie.
 - Resultaterne gælder kun de committede modeller.
-- **Undgå at justere modellen ud fra dette testsæt.** Gør man det, er sættet
-  ikke længere uafhængigt, og resultatet bliver for optimistisk. Generér et
-  nyt testsæt med en anden seed (`SEED` i `generate_evaluation_data.py`) til
-  at validere eventuelle forbedringer.
+- **Undgå at justere modellen ud fra et testsæt.** Gør man det, er sættet
+  ikke længere uafhængigt, og resultatet bliver for optimistisk. Testsæt 1
+  og 2 er nu begge brugt til sammenligning. Generér et nyt sæt med en anden
+  seed (`--seed`), før eventuelle justeringer valideres.
 - Med 40 normale indsendelser pr. type er små forskelle i falske positiver
   inden for tilfældig variation.

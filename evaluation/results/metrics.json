@@ -60,5 +60,67 @@
       "Plate": 0.025,
       "Storage Box": 0.075
     }
+  },
+  "derived": {
+    "n": 250,
+    "n_expected_anomalies": 50,
+    "confusion_matrix": {
+      "TP": 44,
+      "FP": 9,
+      "FN": 6,
+      "TN": 191
+    },
+    "accuracy": 0.94,
+    "precision": 0.8301886792452831,
+    "recall": 0.88,
+    "f1": 0.8543689320388349,
+    "false_positive_rate": 0.045,
+    "roc_auc": 0.9728000000000001,
+    "pr_auc": 0.8986833240611818,
+    "recall_by_anomaly_type": {
+      "moderate_deviation": 1.0,
+      "swapped_dimensions": 0.8,
+      "unit_error_mm": 1.0,
+      "weight_too_high": 0.9,
+      "weight_too_low": 0.7
+    },
+    "false_positive_rate_by_product_type": {
+      "Candle": 0.05,
+      "Mug": 0.025,
+      "Notebook": 0.05,
+      "Plate": 0.0,
+      "Storage Box": 0.1
+    }
+  },
+  "derived_per_type": {
+    "n": 250,
+    "n_expected_anomalies": 50,
+    "confusion_matrix": {
+      "TP": 38,
+      "FP": 15,
+      "FN": 12,
+      "TN": 185
+    },
+    "accuracy": 0.892,
+    "precision": 0.7169811320754716,
+    "recall": 0.76,
+    "f1": 0.7378640776699029,
+    "false_positive_rate": 0.075,
+    "roc_auc": 0.9676,
+    "pr_auc": 0.8863638390685005,
+    "recall_by_anomaly_type": {
+      "moderate_deviation": 0.9,
+      "swapped_dimensions": 1.0,
+      "unit_error_mm": 1.0,
+      "weight_too_high": 0.4,
+      "weight_too_low": 0.5
+    },
+    "false_positive_rate_by_product_type": {
+      "Candle": 0.025,
+      "Mug": 0.15,
+      "Notebook": 0.025,
+      "Plate": 0.075,
+      "Storage Box": 0.1
+    }
   }
 }
