@@ -1,10 +1,13 @@
 import os
 import time
 from uuid import uuid4
+from dotenv import load_dotenv
 
 import httpx
 import pytest
 
+# Indlæser lokale miljøvariabler uden at overskrive CI-konfigurationen.
+load_dotenv()
 
 # API-adresser kan konfigureres til udvikling, CI og staging
 BASE_URL = os.getenv("E2E_BASE_URL", "http://127.0.0.1:8001")
@@ -16,7 +19,16 @@ PRODUCT_TOOL_URL = os.getenv(
 
 @pytest.fixture
 def client():
-    with httpx.Client(base_url=BASE_URL, timeout=10.0) as api:
+    # Indlæser medarbejderens loginoplysninger.
+    username = os.environ["REVIEW_USERNAME"]
+    password = os.environ["REVIEW_PASSWORD"]
+
+    # Autentificerer testklienten ved API-kald.
+    with httpx.Client(
+        base_url=BASE_URL,
+        timeout=10.0,
+        auth=(username, password)
+    ) as api:
         yield api
 
 

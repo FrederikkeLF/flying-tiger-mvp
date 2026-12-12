@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
-            --jq '.workflow_runs | map(select(.head_branch == "feature/ci-cd" or .head_branch == "feature/outbound-integration" or .head_branch == "main")) | length' \
+            --jq '.workflow_runs | map(select(.head_branch == "feature/ci-cd" or .head_branch == "feature/outbound-integration" or .head_branch == "feature/review-access-control" or .head_branch == "main")) | length' \
             | grep -Eq '^[1-9][0-9]*$'
 
   deploy-staging:
@@ -98,7 +98,8 @@ jobs:
           compose up -d --no-build --wait --wait-timeout 180
           compose ps
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/health
-          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/submissions >/dev/null
+          # Verificerer autentificeret adgang og databaseforbindelse.
+          compose exec -T api python -c 'import os, base64, urllib.request; credentials = os.environ["REVIEW_USERNAME"] + ":" + os.environ["REVIEW_PASSWORD"]; token = base64.b64encode(credentials.encode()).decode(); request = urllib.request.Request("http://127.0.0.1:8001/submissions", headers={"Authorization": "Basic " + token}); assert urllib.request.urlopen(request, timeout=10).status == 200'
           # Verificerer at worker kan nå begge destinationssystemer internt.
           compose exec -T worker python -c 'import json, os, urllib.request; urls = (os.environ["AX_API_URL"], os.environ["PRODUCT_TOOL_API_URL"]); assert all(json.load(urllib.request.urlopen(url + "/health", timeout=5))["status"] == "healthy" for url in urls)'
           printf '%s\n' "$APP_IMAGE" > deployed-image.txt

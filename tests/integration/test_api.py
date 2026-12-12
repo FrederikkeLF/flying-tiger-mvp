@@ -72,9 +72,14 @@ def client(monkeypatch):
         PublishProductData(repository)
     )
 
-    with TestClient(main.app) as test_client:
-        yield test_client, anomaly_service
+    # Konfigurerer fiktive loginoplysninger til testmiljøet.
+    monkeypatch.setenv("REVIEW_USERNAME", "test_employee")
+    monkeypatch.setenv("REVIEW_PASSWORD", "test_password")
 
+    # Autentificerer testklienten som medarbejder.
+    with TestClient(main.app) as test_client:
+        test_client.auth = ("test_employee", "test_password")
+        yield test_client, anomaly_service
 
 # Opretter gyldige produktdata
 @pytest.fixture
@@ -389,3 +394,70 @@ def test_invalid_status_transition(
 
     assert response.status_code == 409
     assert api.get(base).json()["status"] == "received"
+
+# Kontrollerer filtrering af produktindsendelser efter status.
+def test_filter_submissions_by_status(client, product):
+    api, _ = client
+
+    # Opretter en indsendelse med status received.
+    received = api.post(
+        "/submissions", json=product
+    ).json()
+
+    # Opretter en mangelfuld indsendelse.
+    incomplete = {**product, "material": None}
+
+    pending = api.post(
+        "/submissions", json=incomplete
+    ).json()
+
+    # Sender den mangelfulde indsendelse til manuel gennemgang.
+    response = api.post(
+        f"/submissions/{pending['submission_id']}/validate"
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending_review"
+
+    # Kontrollerer review-køen.
+    response = api.get(
+        "/submissions", params={"status": "pending_review"}
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["submission_id"] == pending["submission_id"]
+    assert response.json()[0]["status"] == "pending_review"
+
+    # Kontrollerer filtrering efter received.
+    response = api.get(
+        "/submissions", params={"status": "received"}
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["submission_id"] == received["submission_id"]
+
+
+# Kontrollerer filtrering uden matchende indsendelser.
+def test_filter_submissions_without_matches(client, product):
+    api, _ = client
+
+    api.post("/submissions", json=product)
+
+    response = api.get(
+        "/submissions", params={"status": "published"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+# Kontrollerer afvisning af en ugyldig statusparameter.
+def test_filter_submissions_invalid_status(client):
+    api, _ = client
+
+    response = api.get(
+        "/submissions", params={"status": "invalid"}
+    )
+
+    assert response.status_code == 422
