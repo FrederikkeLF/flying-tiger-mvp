@@ -20,15 +20,16 @@ from sklearn.metrics import (
 from domain.product_data import ProductData
 from evaluation.generate_evaluation_data import EVALUATION_DATA_PATH
 from infrastructure.ml.isolation_forest_adapter import IsolationForestAdapter
+from infrastructure.ml.per_type_isolation_forest_adapter import (
+    PerTypeIsolationForestAdapter
+)
 
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 
 # Kører modellen på hver række og tilføjer modellens resultat
-def predict(dataset: pd.DataFrame) -> pd.DataFrame:
-    # Indlæser den trænede model via adapteren (samme vej som i API'et)
-    adapter = IsolationForestAdapter()
+def predict(dataset: pd.DataFrame, adapter) -> pd.DataFrame:
     scores, flags = [], []
 
     for row in dataset.itertuples():
@@ -36,6 +37,7 @@ def predict(dataset: pd.DataFrame) -> pd.DataFrame:
         # Opretter domænets Value Object og beder modellen vurdere det
         assessment = adapter.assess(ProductData(
             sku=row.sku,
+            category=row.product_type,
             weight_g=row.weight_g,
             height_cm=row.height_cm,
             width_cm=row.width_cm,
@@ -80,51 +82,67 @@ def compute_metrics(result: pd.DataFrame) -> dict:
     }
 
 
-def main() -> None:
-    # Indlæser testdata med facit, kører modellen og beregner nøgletal
-    dataset = pd.read_csv(EVALUATION_DATA_PATH)
-    result = predict(dataset)
+# Evaluerer én model og returnerer resultater og nøgletal
+def evaluate(name: str, adapter, dataset: pd.DataFrame) -> dict:
+    result = predict(dataset, adapter)
     metrics = compute_metrics(result)
 
     # Recall pr. fejltype (andel af anomalier, modellen fandt)
-    by_type = (
+    metrics["recall_by_anomaly_type"] = (
         result[result["expected_anomaly"] == 1]
         .groupby("anomaly_type")["predicted_anomaly"].mean()
         .round(3).to_dict()
     )
     # Falsk-positiv-rate pr. produkttype (blandt normale produkter)
-    fp_by_product = (
+    metrics["false_positive_rate_by_product_type"] = (
         result[result["expected_anomaly"] == 0]
         .groupby("product_type")["predicted_anomaly"].mean()
         .round(3).to_dict()
     )
-    metrics["recall_by_anomaly_type"] = by_type
-    metrics["false_positive_rate_by_product_type"] = fp_by_product
 
-    # Gemmer resultater, så de kan bruges i rapporten og versionsstyres
+    # Gemmer rækkeniveau-resultater, så de kan versionsstyres
+    result.to_csv(RESULTS_DIR / f"predictions_{name}.csv", index=False)
+    return metrics
+
+
+def main() -> None:
+    # Indlæser testdata med facit
+    dataset = pd.read_csv(EVALUATION_DATA_PATH)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    result.to_csv(RESULTS_DIR / "predictions.csv", index=False)
+
+    # Sammenligner den fælles model (baseline) med modellen pr. produkttype
+    all_metrics = {
+        "baseline": evaluate("baseline", IsolationForestAdapter(), dataset),
+        "per_type": evaluate("per_type", PerTypeIsolationForestAdapter(), dataset)
+    }
     (RESULTS_DIR / "metrics.json").write_text(
-        json.dumps(metrics, indent=2), encoding="utf-8"
+        json.dumps(all_metrics, indent=2), encoding="utf-8"
     )
 
-    # Udskriver rapporten i terminalen
-    cm = metrics["confusion_matrix"]
+    # Udskriver sammenligningen i terminalen
     print("=== Evaluering af Isolation Forest ===")
-    print(f"Indsendelser: {metrics['n']} "
-          f"(forventede anomalier: {metrics['n_expected_anomalies']})")
-    print(f"\n                 Forudsagt normal   Forudsagt anomali")
-    print(f"Forventet normal {cm['TN']:>12}   {cm['FP']:>16}")
-    print(f"Forventet anomali{cm['FN']:>12}   {cm['TP']:>16}")
+    print(f"Indsendelser: {len(dataset)} "
+          f"(forventede anomalier: {int(dataset['expected_anomaly'].sum())})\n")
+    print(f"{'Metrik':<22}{'Baseline':>10}{'Pr. type':>10}")
     for key in ["accuracy", "precision", "recall", "f1",
                 "false_positive_rate", "roc_auc", "pr_auc"]:
-        print(f"{key:>22}: {metrics[key]:.3f}")
+        print(f"{key:<22}{all_metrics['baseline'][key]:>10.3f}"
+              f"{all_metrics['per_type'][key]:>10.3f}")
+    for label in ["TP", "FP", "FN", "TN"]:
+        print(f"{label:<22}{all_metrics['baseline']['confusion_matrix'][label]:>10}"
+              f"{all_metrics['per_type']['confusion_matrix'][label]:>10}")
+
     print("\nRecall pr. fejltype:")
-    for name, value in by_type.items():
-        print(f"{name:>22}: {value:.2f}")
+    for name in all_metrics["baseline"]["recall_by_anomaly_type"]:
+        b = all_metrics["baseline"]["recall_by_anomaly_type"][name]
+        p = all_metrics["per_type"]["recall_by_anomaly_type"][name]
+        print(f"{name:<22}{b:>10.2f}{p:>10.2f}")
+
     print("\nFalsk-positiv-rate pr. produkttype:")
-    for name, value in fp_by_product.items():
-        print(f"{name:>22}: {value:.2f}")
+    for name in all_metrics["baseline"]["false_positive_rate_by_product_type"]:
+        b = all_metrics["baseline"]["false_positive_rate_by_product_type"][name]
+        p = all_metrics["per_type"]["false_positive_rate_by_product_type"][name]
+        print(f"{name:<22}{b:>10.2f}{p:>10.2f}")
     print("\nResultater gemt i:", RESULTS_DIR)
 
 
