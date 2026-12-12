@@ -10,6 +10,13 @@ from application.submit_product_data import SubmitProductData
 # Importerer vores midlertidige repository
 from infrastructure.in_memory_submission_repository import InMemorySubmissionRepository
 
+# Importerer API-modeller for de simulerede eksterne systemer
+from api.external_schemas import AXProductRequest, ProductToolRequest
+
+# Importerer oversættelsesmekanismer fra vores Anti-Corruption Layer
+from infrastructure.acl.ax_translator import AXTranslator
+from infrastructure.acl.product_tool_translator import ProductToolTranslator
+
 # Initialiserer API-applikationen med navn, beskrivelse og versionsnummer
 app = FastAPI(
     title="Flying Tiger - Product Data Quality",
@@ -101,4 +108,53 @@ def get_submission(
         )
 
     # Konverterer domæneobjektet til API'ets Response Model
+    return SubmissionResponse.from_domain(submission)
+
+# Endpoint til modtagelse af produktdata fra simuleret AX.
+# Data oversættes gennem vores Anti-Corruption Layer,
+# inden de behandles af vores eksisterende Application Service.
+@app.post(
+    "/submissions/ax",
+    response_model=SubmissionResponse,
+    status_code=201
+)
+def create_ax_submission(
+    request: AXProductRequest
+) -> SubmissionResponse:
+
+    # Konverterer API-modellen til en dictionary
+    ax_data = request.model_dump()
+
+    # Oversætter AX-data til domænets Value Object
+    product_data = AXTranslator.translate(ax_data)
+
+    # Opretter og gemmer produktindsendelsen
+    submission = SubmitProductData(repository).execute(product_data)
+
+    # Returnerer indsendelsen i vores fælles API-format
+    return SubmissionResponse.from_domain(submission)
+
+# Endpoint til modtagelse af produktdata fra simuleret Product Tool.
+# Anvender samme Application Service som øvrige produktindsendelser.
+@app.post(
+    "/submissions/product-tool",
+    response_model=SubmissionResponse,
+    status_code=201
+)
+def create_product_tool_submission(
+    request: ProductToolRequest
+) -> SubmissionResponse:
+
+    # Konverterer API-modellen til en dictionary
+    product_tool_data = request.model_dump()
+
+    # Oversætter Product Tool-data til domænets Value Object
+    product_data = ProductToolTranslator.translate(
+        product_tool_data
+    )
+
+    # Opretter og gemmer produktindsendelsen
+    submission = SubmitProductData(repository).execute(product_data)
+
+    # Returnerer indsendelsen i vores fælles API-format
     return SubmissionResponse.from_domain(submission)

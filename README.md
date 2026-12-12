@@ -93,8 +93,7 @@ http://127.0.0.1:8001/docs
 - [x] Produktindsendelse via API
 - [x] Hentning af produktindsendelser via API
 - [x] Teknisk API-validering og HTTP-fejlhåndtering
-- [ ] Produktindsendelse via API
-- [ ] Anti-Corruption Layer
+- [x] Anti-Corruption Layer (ACL)
 - [ ] MySQL
 - [ ] Machine Learning
 - [ ] Event-Driven Integration
@@ -139,6 +138,23 @@ regelbaserede domænevalidering og anomalivurdering
 er endnu ikke integreret i API'ets behandlingsflow.
 
 Produktindsendelser oprettes derfor med status RECEIVED.
+
+Anti-Corruption Layer er implementeret med separate
+translators til simulerede AX- og Product Tool-data.
+
+Eksterne feltnavne og måleenheder standardiseres til
+domænets fælles ProductData Value Object.
+
+Begge systemformater kan modtages gennem REST API'et
+og behandles af samme Application Service.
+
+Systemformaterne er projektspecifikke antagelser.
+Der er ikke etableret forbindelse til Flying Tigers
+faktiske systemer.
+
+Sammenligning af uoverensstemmelser, sammenlægning
+af produktdata og automatisk synkronisering mellem
+systemerne er endnu ikke implementeret.
 
 ## Gruppemedlemmer
 
