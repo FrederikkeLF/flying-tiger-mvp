@@ -84,7 +84,7 @@ http://127.0.0.1:8001/docs
 - [x] Grundlæggende Business Rules og Invariants
 - [x] Domænelogik for manuel godkendelse og afvisning
 - [x] Encapsulation
-- [ ] Domain Events
+- [x] Domain Events
 - [ ] Repositories og Ports
 - [ ] Produktindsendelse via API
 - [ ] Anti-Corruption Layer
@@ -109,6 +109,13 @@ eller Product Tool.
 
 Produktattributter og forretningsregler er
 projektspecifikke antagelser til brug i MVP'en.
+
+Domain Events registreres automatisk i ProductSubmission
+ved betydningsfulde domænehændelser.
+
+Hændelserne opbevares foreløbig i hukommelsen.
+Persistent event-lagring og videreformidling gennem
+en message broker er endnu ikke implementeret.
 
 ## Gruppemedlemmer
 
