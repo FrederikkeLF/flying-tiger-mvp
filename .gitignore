@@ -14,3 +14,5 @@ __pycache__/
 .coverage.*
 htmlcov/
 coverage.xml
+# Lokale databaser til simulerede destinationssystemer
+mock_data/

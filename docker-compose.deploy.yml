@@ -48,6 +48,50 @@ services:
       retries: 5
       start_period: 30s
 
+  ax-mock:
+    image: ${APP_IMAGE:?APP_IMAGE mangler}
+    platform: linux/amd64
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "mock_systems.ax_api:app", "--host", "0.0.0.0", "--port", "8004"]
+    environment:
+      AX_DB_PATH: /app/mock_data/ax.db
+    volumes:
+      - staging_ax_data:/app/mock_data
+    ports:
+      - "127.0.0.1:${STAGING_AX_PORT:-8014}:8004"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  product-tool-mock:
+    image: ${APP_IMAGE:?APP_IMAGE mangler}
+    platform: linux/amd64
+    restart: unless-stopped
+    command: ["python", "-m", "uvicorn", "mock_systems.product_tool_api:app", "--host", "0.0.0.0", "--port", "8005"]
+    environment:
+      PRODUCT_TOOL_DB_PATH: /app/mock_data/product_tool.db
+    volumes:
+      - staging_product_tool_data:/app/mock_data
+    ports:
+      - "127.0.0.1:${STAGING_PRODUCT_TOOL_PORT:-8015}:8005"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   worker:
     image: ${APP_IMAGE:?APP_IMAGE mangler}
     platform: linux/amd64
@@ -59,9 +103,17 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      AX_API_URL: http://ax-mock:8004
+      PRODUCT_TOOL_API_URL: http://product-tool-mock:8005
     depends_on:
       db:
+        condition: service_healthy
+      ax-mock:
+        condition: service_healthy
+      product-tool-mock:
         condition: service_healthy
 
 volumes:
   staging_mysql_data:
+  staging_ax_data:
+  staging_product_tool_data:
