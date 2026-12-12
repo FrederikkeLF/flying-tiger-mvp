@@ -1,0 +1,48 @@
+# Definerer projektets Docker-services
+services:
+
+  # MySQL-database til permanent datalagring
+  db:
+
+    # Anvender MySQL version 8.4
+    image: mysql:8.4
+
+    # Giver containeren et projektspecifikt navn
+    container_name: flying-tiger-db
+
+    # Genstarter containeren automatisk ved nedbrud
+    restart: unless-stopped
+
+    # Indlæser databaseoplysninger fra miljøvariabler
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+    # Forbinder lokal port 3307 med containerens port 3306
+    # Begrænser adgangen til den lokale computer
+    ports:
+      - "127.0.0.1:${DB_PORT}:3306"
+
+    # Konfigurerer permanent datalagring og SQL-initialisering
+    volumes:
+
+      # Bevarer data, selvom containeren genskabes
+      - mysql_data:/var/lib/mysql
+
+      # Initialiserer databasen ved første opstart
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+    # Kontrollerer, om MySQL-serveren svarer
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+
+# Definerer projektets permanente Docker Volume
+volumes:
+  mysql_data:

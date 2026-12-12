@@ -2,17 +2,11 @@
 
 ## Projektbeskrivelse
 
-Dette projekt er udviklet som en del af eksamensopgaven
-på 6. semester af professionsbacheloruddannelsen
-i Økonomi og IT.
+Projektet er udviklet som en del af eksamensopgaven på 6. semester af professionsbacheloruddannelsen i Økonomi og IT.
 
-Formålet er at udvikle en MVP, der demonstrerer,
-hvordan Flying Tiger Copenhagen kan automatisere
-kvalitetssikring og overførsel af produktdata på tværs
-af eksisterende IT-systemer.
+Formålet er at udvikle en MVP, der demonstrerer, hvordan Flying Tiger Copenhagen kan automatisere kvalitetssikring og overførsel af produktdata på tværs af eksisterende IT-systemer. Løsningen tager udgangspunkt i Domain-Driven Design (DDD), Hexagonal Architecture og en kombination af regelbaseret validering og Machine Learning.
 
-Løsningen tager udgangspunkt i Domain-Driven Design
-(DDD) og Hexagonal Architecture.
+MVP'en anvender simulerede systemformater og syntetiske produktdata. Der er ikke etableret forbindelse til virksomhedens faktiske systemer.
 
 ## Projektets afgrænsning
 
@@ -20,34 +14,89 @@ Løsningen tager udgangspunkt i Domain-Driven Design
 - Supporting Subdomain: Product Data Management
 - Bounded Context: Product Data Quality
 
+## Arkitektur og behandlingsflow
+
+Domænelaget indeholder `ProductSubmission` som Aggregate Root, `ProductData` som Value Object, `SubmissionStatus` som Enum og `ValidationService` som Domain Service. Aggregate Root håndhæver forretningsregler, statusskift og registrering af Domain Events.
+
+Application Services koordinerer modtagelse, regelbaseret validering og anomalivurdering. De afhænger af abstrakte Ports frem for konkrete database- og ML-teknologier. Infrastructure-laget implementerer disse Ports gennem Adapters. `main.py` fungerer som Composition Root, hvor de konkrete komponenter tilknyttes gennem Dependency Injection.
+
+```mermaid
+flowchart TD
+    A[Simuleret AX / Product Tool] --> B[Anti-Corruption Layer]
+    B --> C[SubmitProductData]
+    C --> D[RECEIVED]
+    D --> E[ValidateProductData]
+    E -->|Valideringsfejl| F[PENDING_REVIEW]
+    E -->|Ingen fejl| G[VALIDATING]
+    G --> H[AssessProductAnomaly / Isolation Forest]
+    H -->|Anomali| F
+    H -->|Ingen anomali| I[APPROVED]
+    C -.-> J[(MySQL)]
+    E -.-> J
+    H -.-> J
+```
+
+Validering og anomalivurdering aktiveres foreløbig manuelt gennem separate API-endpoints. Domænelogikken for manuel godkendelse, afvisning og publicering er implementeret, men disse handlinger er endnu ikke eksponeret gennem REST API'et.
+
+### Anti-Corruption Layer (ACL)
+
+Separate translators standardiserer simulerede AX- og Product Tool-data til domænets fælles `ProductData` Value Object. Eksterne feltnavne og måleenheder oversættes, eksempelvis AX-vægt i kilogram til gram. Begge formater behandles af samme Application Service.
+
 ## Projektstruktur
 
-- `domain/` – Domænemodel og forretningsregler.
-- `application/` – Use cases og koordinering.
-- `infrastructure/` – Database og eksterne integrationer.
-- `main.py` – API-applikation.
-- `requirements.txt` – Python-pakker og versionsnumre.
-- `api/` – API-modeller og konvertering mellem API og domænemodel.
-application/
-    assess_product_anomaly.py
+Nedenstående viser projektets centrale mapper og filer (ikke en udtømmende filoversigt).
 
-data/
-    synthetic_product_data.csv
+```text
+flying-tiger-mvp/
+├── api/                              # API-modeller og konvertering
+├── application/                      # Application Services
+│   ├── submit_product_data.py
+│   ├── validate_product_data.py
+│   └── assess_product_anomaly.py
+├── data/
+│   └── synthetic_product_data.csv
+├── database/
+│   └── schema.sql
+├── domain/                           # Domænemodel, regler og Ports
+│   ├── product_data.py
+│   ├── product_submission.py
+│   ├── submission_status.py
+│   ├── validation_service.py
+│   ├── domain_events.py
+│   ├── product_submission_repository.py
+│   └── anomaly_detection_service.py
+├── infrastructure/
+│   ├── acl/                          # Translators til eksterne formater
+│   ├── database/
+│   │   ├── connection.py
+│   │   └── mysql_submission_repository.py
+│   ├── ml/
+│   │   ├── generate_training_data.py
+│   │   ├── train_anomaly_model.py
+│   │   └── isolation_forest_adapter.py
+│   └── in_memory_submission_repository.py
+├── models/
+│   └── anomaly_model.joblib
+├── tests/
+│   ├── __init__.py
+│   ├── test_mysql_rollback.py
+│   └── test_mysql_integration.py
+├── .env.example
+├── .gitignore
+├── docker-compose.yml
+├── main.py
+├── requirements.txt
+└── README.md
+```
 
-domain/
-    anomaly_detection_service.py
+## Installation og lokal opstart
 
-infrastructure/
-    ml/
-        __init__.py
-        generate_training_data.py
-        train_anomaly_model.py
-        isolation_forest_adapter.py
+### Forudsætninger
 
-models/
-    anomaly_model.joblib
-
-## Installation
+- Git og adgang til det private GitHub-repository.
+- Python 3.12 (udviklingen er gennemført med Python 3.12.6).
+- Docker Desktop eller tilsvarende Docker Engine med Docker Compose.
+- Ledige lokale porte 8001 (API) og 3307 (MySQL), eller tilpasset konfiguration.
 
 ### 1. Klon repository
 
@@ -55,6 +104,14 @@ models/
 git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
+
+Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For MySQL-versionen:
+
+```bash
+git switch feature/mysql-persistence
+```
+
+Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
 
 ### 2. Opret virtuelt Python-miljø
 
@@ -80,198 +137,276 @@ Aktivering på Windows (PowerShell):
 python -m pip install -r requirements.txt
 ```
 
-### 4. Start API
+### 4. Konfigurér miljøvariabler
+
+Kopiér `.env.example` til `.env` i projektets rod.
+
+macOS/Linux:
+
+```bash
+cp .env.example .env
+```
+
+Windows (PowerShell):
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Erstat begge adgangskode-placeholders med forskellige stærke, lokale adgangskoder. Behold som udgangspunkt følgende konfiguration:
+
+```dotenv
+MYSQL_DATABASE=flying_tiger
+MYSQL_USER=flying_tiger_app
+MYSQL_PASSWORD=your_password_here
+MYSQL_ROOT_PASSWORD=your_root_password_here
+DB_HOST=127.0.0.1
+DB_PORT=3307
+```
+
+`.env` må ikke committes. `.env.example` indeholder kun skabelonværdier. Ændringer af adgangskoder i `.env` ændrer ikke automatisk brugernes adgangskoder i en allerede initialiseret MySQL-database.
+
+### 5. Start MySQL
+
+Start Docker, og kør fra projektets rod:
+
+```bash
+docker compose config --quiet
+docker compose up -d db
+docker compose ps
+```
+
+Kontrollér, at databasen er startet og har status `healthy`. MySQL initialiserer tabellerne fra `database/schema.sql` ved første opstart med et tomt datavolumen.
+
+### 6. Klargør ML-modellen
+
+Den trænede model skal være tilgængelig i `models/anomaly_model.joblib`, når API'et startes. Modellen kan genskabes med følgende kommandoer:
+
+```bash
+python -m infrastructure.ml.generate_training_data
+python -m infrastructure.ml.train_anomaly_model
+```
+
+Anvend kun betroede modelfiler, da Joblib deserialiserer Python-objekter.
+
+### 7. Start API
 
 ```bash
 python -m uvicorn main:app --reload --port 8001
 ```
 
-Swagger-dokumentation:
+Swagger-dokumentation: [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
 
-http://127.0.0.1:8001/docs
+API'et kører lokalt i Python, mens databasen kører i Docker. Stop API'et med `Ctrl+C`. Databasen kan stoppes med `docker compose stop db`. Undgå `docker compose down -v`, medmindre det er hensigten at slette projektets datavolumen og indhold.
 
 ## API-endpoints
 
 | Metode | Endpoint | Formål |
 |---|---|---|
-| GET | / | API-information |
-| GET | /health | Kontrollerer systemets tilgængelighed |
-| GET | /submissions | Henter alle produktindsendelser |
-| POST | /submissions | Opretter en produktindsendelse |
-| GET | /submissions/{submission_id} | Henter en specifik indsendelse |
-| POST | /submissions/ax | Modtager simulerede AX-data |
-| POST | /submissions/product-tool | Modtager simulerede Product Tool-data |
-| POST | /submissions/{submission_id}/validate | Gennemfører regelbaseret kvalitetssikring |
-- POST /submissions/{submission_id}/assess-anomaly
-  - Gennemfører ML-baseret anomalivurdering af
-    regelbaseret validerede produktdata.
+| GET | `/` | API-information |
+| GET | `/health` | Grundlæggende health-endpoint (ikke en dokumenteret database-readiness-test) |
+| GET | `/submissions` | Henter alle produktindsendelser, nyeste først |
+| POST | `/submissions` | Opretter en produktindsendelse i domænets format |
+| GET | `/submissions/{submission_id}` | Henter en specifik indsendelse |
+| POST | `/submissions/ax` | Modtager simulerede AX-data |
+| POST | `/submissions/product-tool` | Modtager simulerede Product Tool-data |
+| POST | `/submissions/{submission_id}/validate` | Gennemfører regelbaseret kvalitetssikring |
+| POST | `/submissions/{submission_id}/assess-anomaly` | Gennemfører ML-baseret anomalivurdering efter fejlfri validering |
 
-    ## Machine Learning og anomalidetektion
+### Eksempel på behandlingsflow i Swagger
 
-Løsningen anvender Isolation Forest fra Scikit-learn
-til identificering af statistisk usædvanlige produktdata.
+1. Opret en indsendelse gennem `POST /submissions/ax` med følgende simulerede data:
 
-Modellen er trænet på 1.000 syntetiske produktobservationer
-med følgende fire inputvariabler:
+```json
+{
+  "ItemId": "FT-DEMO-001",
+  "ItemName": "Halloween Mug",
+  "VendorId": "SUP-001",
+  "ItemGroup": "Kitchen",
+  "Material": "Ceramic",
+  "NetWeight": 0.35,
+  "Height": 10,
+  "Width": 8,
+  "Length": 8
+}
+```
 
-- Vægt i gram
-- Højde i centimeter
-- Bredde i centimeter
-- Længde i centimeter
+2. Kopiér `submission_id` fra HTTP 201-svaret (`received`).
+3. Anvend samme ID i `/validate`. Forvent HTTP 200, `validating` og ingen valideringsfejl.
+4. Anvend samme ID i `/assess-anomaly`. Forvent HTTP 200 og `approved` for dette normale produkt.
+5. Hent indsendelsen via `GET /submissions/{submission_id}`. Resultatet gemmes i MySQL.
 
-Isolation Forest anvendes som en unsupervised
-Machine Learning-model, der identificerer afvigelser
-uden behov for på forhånd klassificerede anomalier.
+HTTP 404 anvendes ved ukendte indsendelser, HTTP 409 ved ugyldige behandlingsforsøg og HTTP 422 ved teknisk ugyldige request-data. Regelbaserede valideringsfejl kan give HTTP 200 med status `pending_review`, fordi selve behandlingen er gennemført korrekt.
 
-Modellen er integreret gennem AnomalyDetectionService,
-som fungerer som en Outbound Port i domænelaget.
+## Machine Learning og anomalidetektion
 
-IsolationForestAdapter fungerer som den konkrete
-implementering i Infrastructure-laget.
+Løsningen anvender Isolation Forest fra Scikit-learn til identificering af statistisk usædvanlige produktdata. Modellen er trænet på 1.000 syntetiske observationer fordelt på fem produktprofiler. De fire inputvariabler er vægt i gram, højde, bredde og længde i centimeter.
 
-Application Service AssessProductAnomaly koordinerer
-anomalivurderingen, mens ProductSubmission håndhæver
-forretningsreglerne og afgør indsendelsens status.
+Isolation Forest er en unsupervised Machine Learning-model, der identificerer afvigelser uden behov for på forhånd klassificerede anomalier. Træningen anvender en fast random seed og en contamination-parameter på 0,05 som projektspecifik antagelse, ikke som et estimat af virksomhedens faktiske fejlrate.
 
-Produkter uden identificerede anomalier godkendes
-automatisk, mens identificerede anomalier kræver
-manuel gennemgang.
+`AnomalyDetectionService` fungerer som Outbound Port i domænelaget, mens `IsolationForestAdapter` er den konkrete implementering i Infrastructure-laget. `AssessProductAnomaly` koordinerer vurderingen, og `ProductSubmission` håndhæver forretningsreglerne og afgør indsendelsens status.
 
-### Generering af træningsdata og træning af modellen
+Modellens decision score vendes i adapteren, så en højere `anomaly_score` repræsenterer en mere usædvanlig observation. En positiv score svarer til en identificeret anomali. Scoren er ikke en sandsynlighed. `null` betyder, at vurderingen endnu ikke er gennemført.
 
-Træningsdata kan genereres med:
-
-    python -m infrastructure.ml.generate_training_data
-
-Modellen kan trænes med:
-
-    python -m infrastructure.ml.train_anomaly_model
-
-Den trænede model gemmes i models/anomaly_model.joblib.
+Fejlfrie indsendelser uden identificerede anomalier godkendes automatisk. Identificerede anomalier sendes til manuel gennemgang. Indsendelser med regelbaserede valideringsfejl må ikke anomalivurderes.
 
 ### Evaluering af modellen
 
-Modellen blev indledningsvist afprøvet på seks
-konstruerede testobservationer, hvoraf fem blev
-klassificeret som forventet.
+Modellen blev afprøvet på seks konstruerede testobservationer, hvoraf fem blev klassificeret som forventet. Én forventet anomali blev ikke identificeret (False Negative). Syv manuelle integrationstests af API-funktionaliteten blev efterfølgende gennemført med succes.
 
-Efter integration i REST API'et blev syv manuelle
-integrationstests gennemført med succes.
+De seks observationer er ikke et repræsentativt testdatasæt. Resultaterne kan derfor ikke anvendes som et generelt mål for modellens præcision eller overføres direkte til Flying Tigers faktiske produktdata. Modellen tager ikke produktkategori med som inputvariabel.
 
-Modellen er trænet på syntetiske data, og resultaterne
-kan derfor ikke generaliseres til Flying Tigers
-faktiske produktdata uden yderligere evaluering.
+## MySQL og permanent datalagring
+
+MySQL 8.4 fungerer som operationel database (OLTP). Databasen kører i en separat Docker-container med et navngivet volume (`mysql_data`) til permanent datalagring.
+
+### Operationel datamodel
+
+| Tabel | Formål |
+|---|---|
+| `product_submissions` | Produktdata, identitet, status, valideringstilstand, anomaly score og tidsstempler |
+| `validation_errors` | Regelbaserede valideringsfejl i deres oprindelige rækkefølge |
+| `domain_events` | Historik over registrerede domænehændelser |
+
+```mermaid
+erDiagram
+    PRODUCT_SUBMISSIONS ||--o{ VALIDATION_ERRORS : har
+    PRODUCT_SUBMISSIONS ||--o{ DOMAIN_EVENTS : registrerer
+    PRODUCT_SUBMISSIONS {
+        char submission_id PK
+        varchar sku
+        varchar product_name
+        varchar supplier_id
+        varchar category
+        varchar material
+        double weight_g
+        double height_cm
+        double width_cm
+        double length_cm
+        enum status
+        boolean validation_completed
+        double anomaly_score
+        datetime created_at
+        datetime updated_at
+    }
+    VALIDATION_ERRORS {
+        bigint error_id PK
+        char submission_id FK
+        varchar error_message
+        int error_order
+    }
+    DOMAIN_EVENTS {
+        char event_id PK
+        char submission_id FK
+        varchar event_type
+        datetime occurred_at
+    }
+```
+
+En produktindsendelse kan have nul eller flere valideringsfejl og Domain Events. Mangelfulde produktattributter kan lagres som NULL, så domænets kvalitetsregler kan identificere fejlene. SKU er ikke unik, da flere indsendelser kan vedrøre samme produkt. Tidsstempler gemmes i UTC.
+
+Den operationelle datamodel er ikke det analytiske Star Schema, som senere anvendes til BI.
+
+### Repository Pattern og Data Mapping
+
+`ProductSubmissionRepository` er den fælles Outbound Port. `MySQLSubmissionRepository` implementerer `save()`, `get_by_id()` og `get_all()` og oversætter mellem relationelle data og domæneobjekter. Den tidligere `InMemorySubmissionRepository` bevares til tests uden database.
+
+`ProductSubmission.reconstitute()` genskaber eksisterende Aggregate Roots med deres identitet, tilstand og tidsstempler uden at generere nye Domain Events. Dermed holdes domænet uafhængigt af SQL og MySQL (Persistence Ignorance).
+
+MySQL-adapteren anvendes nu i REST API'et uden ændringer i de eksisterende Application Services. `get_all()` henter produktindsendelser og valideringsfejl gennem to SQL-forespørgsler for at undgå gentagne opslag pr. indsendelse.
+
+### Transaktioner og Domain Events
+
+`save()` anvender UPSERT til oprettelse eller opdatering af en produktindsendelse. Produktdata, valideringsfejl og ventende Domain Events gemmes i én samlet databasetransaktion. Ved fejl foretages rollback, og ventende events bevares i aggregatet. Efter vellykket commit tømmes listen over ventende events.
+
+Event ID er Primary Key og understøtter beskyttelse mod eventdubletter. Domain Events lagres permanent til sporbarhed, men videreformidles endnu ikke gennem en message broker. Lagring af hændelser er ikke i sig selv Event-Driven Integration eller Event Sourcing.
+
+### Sikkerhed
+
+- Databaseoplysninger indlæses fra miljøvariabler med `python-dotenv`.
+- Lokale adgangskoder udelades fra Git gennem `.gitignore`.
+- Applikationen anvender en separat databasebruger frem for root (Principle of Least Privilege på databaseniveau).
+- MySQL-porten eksponeres kun på lokal loopback-adresse, som standard `127.0.0.1:3307`.
+- Parameteriserede SQL-forespørgsler reducerer risikoen for SQL Injection.
+- Foreign Keys understøtter referentiel integritet, og transaktioner understøtter atomisk lagring.
+
+Dette er en lokal udviklingsopsætning og ikke en fuldstændig produktionssikkerhedsløsning.
+
+## Test og kvalitetssikring
+
+Der er gennemført manuelle domæne-, mapping-, Repository- og Swagger-tests samt scriptbaserede integrationstests i det lokale udviklingsmiljø.
+
+| Testområde | Resultat |
+|---|---|
+| ML-modellens seks konstruerede observationer | 5/6 klassificeret som forventet |
+| ML-integration i REST API | 7/7 manuelle tests bestået |
+| Reconstitution og Data Mapping | Bestået |
+| Repository: gem, hent og opdatér | Bestået |
+| Permanent lagring af valideringsfejl og Domain Events | Bestået |
+| Gentagen lagring uden ekstra events og oprydning efter commit | Bestået |
+| Rollback ved simuleret databasefejl (Fault Injection) | Bestået |
+| Samlet integration af Application Services, MySQL og ML | Bestået |
+| Datalagring efter genstart af FastAPI og MySQL | Bestået |
+
+### Afvikling af integrationstests
+
+MySQL skal køre, `.env` skal være konfigureret, dependencies installeret og ML-modellen tilgængelig. Kør fra projektets rod i det virtuelle Python-miljø:
+
+```bash
+python -m tests.test_mysql_rollback
+python -m tests.test_mysql_integration
+```
+
+Rollback-testen anvender en rigtig databaseforbindelse og simulerer en fejl under event-lagring med mocking. Den kontrollerer tilbageførsel af produktindsendelsen, valideringsfejl og hændelser samt bevarelse af ventende events.
+
+Integrationstesten gennemfører modtagelse, validering, faktisk ML-baseret anomalivurdering og hentning gennem en ny Repository-instans. Den opretter en ny syntetisk testindsendelse ved hver afvikling; anvend derfor kun udviklings-/testdatabasen.
+
+Python-syntaks kan kontrolleres med:
+
+```bash
+python -m compileall domain application infrastructure api tests main.py
+```
+
+Testene er endnu ikke integreret i en CI/CD-pipeline. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
 
 ## Implementeringsstatus
 
-- [x] Projektopsætning
-- [x] Git og GitHub
+- [x] Projektopsætning, Git og GitHub
 - [x] FastAPI og Swagger
-- [x] Grundlæggende arkitekturstruktur
-- [x] ProductSubmission – Aggregate Root
-- [x] ProductData – Value Object
-- [x] SubmissionStatus – Enum
-- [x] ValidationService – Domain Service
-- [x] Grundlæggende Business Rules og Invariants
-- [x] Domænelogik for manuel godkendelse og afvisning
-- [x] Encapsulation
+- [x] Hexagonal Architecture og Tactical DDD
+- [x] Aggregate Root, Value Object, Enum og Domain Service
+- [x] Business Rules, Invariants og Encapsulation
+- [x] Domænelogik for manuel godkendelse, afvisning og publicering
 - [x] Domain Events
-- [x] Repositories og Ports
-- [x] In-Memory Repository
-- [x] Application Service – SubmitProductData
-- [x] API Request og Response Models
-- [x] Produktindsendelse via API
-- [x] Hentning af produktindsendelser via API
-- [x] Teknisk API-validering og HTTP-fejlhåndtering
-- [x] Anti-Corruption Layer (ACL)
-- [x] Application Service til domænevalidering
-- [x] Integration af regelbaseret validering i REST API
-- [ ] MySQL
-- [x] Machine Learning
-- [ ] Event-Driven Integration
-- [ ] Power BI
-- [ ] Docker
-- [ ] Automatiserede tests
-- [ ] CI/CD
+- [x] Repository Port og In-Memory Repository
+- [x] Application Services til modtagelse, validering og anomalivurdering
+- [x] API Request/Response Models og HTTP-fejlhåndtering
+- [x] Anti-Corruption Layer til simulerede AX- og Product Tool-formater
+- [x] Regelbaseret domænevalidering i REST API
+- [x] Machine Learning med Isolation Forest
+- [x] MySQL, relationelt schema og permanent datalagring
+- [x] Docker Compose til MySQL
+- [x] Reconstitution og MySQL Repository Adapter
+- [x] Permanent lagring af valideringsfejl og Domain Events
+- [x] Transaktioner, rollback og scriptbaserede MySQL-integrationstests
+- [x] MySQL integreret i REST API og genstartstest
+- [ ] Application Services og API til manuel godkendelse, afvisning og publicering
+- [ ] Event-Driven Integration og automatisk orkestrering
+- [ ] Power BI og analytisk datamodel
+- [ ] Containerisering af hele applikationen
+- [ ] Udvidet automatiseret testdækning
+- [ ] CI/CD, build og deployment
+- [ ] Afsluttende dokumentation
 
 ## Nuværende begrænsninger
 
-Domænemodellen er foreløbig testet gennem manuelle
-funktionstests i Python.
-
-Der er endnu ikke etableret integration til AX
-eller Product Tool.
-
-Produktattributter og forretningsregler er
-projektspecifikke antagelser til brug i MVP'en.
-
-Domain Events registreres automatisk i ProductSubmission
-ved betydningsfulde domænehændelser.
-
-Hændelserne opbevares foreløbig i hukommelsen.
-Persistent event-lagring og videreformidling gennem
-en message broker er endnu ikke implementeret.
-
-Produktindsendelser kan gemmes, hentes og opdateres
-gennem et Repository Interface og en In-Memory Adapter.
-
-Lagringen er midlertidig, og data forsvinder,
-når applikationen lukkes. Permanent lagring
-i MySQL er endnu ikke implementeret.
-
-Produktindsendelser kan oprettes og hentes gennem
-REST API'et, som er testet manuelt i Swagger.
-
-Regelbaseret domænevalidering er integreret i REST API'et
-gennem Application Service ValidateProductData.
-
-Produktindsendelser oprettes med status RECEIVED.
-Valideringen aktiveres foreløbig manuelt gennem et
-separat API-endpoint.
-
-Indsendelser med valideringsfejl får status PENDING_REVIEW,
-mens fejlfrie indsendelser forbliver i VALIDATING,
-indtil anomalivurderingen er gennemført.
-
-Automatisk aktivering af valideringen, Machine Learning
-og videreformidling af Domain Events er endnu ikke
-integreret i behandlingsflowet.
-
-Anti-Corruption Layer er implementeret med separate
-translators til simulerede AX- og Product Tool-data.
-
-Eksterne feltnavne og måleenheder standardiseres til
-domænets fælles ProductData Value Object.
-
-Begge systemformater kan modtages gennem REST API'et
-og behandles af samme Application Service.
-
-Systemformaterne er projektspecifikke antagelser.
-Der er ikke etableret forbindelse til Flying Tigers
-faktiske systemer.
-
-Sammenligning af uoverensstemmelser, sammenlægning
-af produktdata og automatisk synkronisering mellem
-systemerne er endnu ikke implementeret.
-
-ML-baseret anomalivurdering er implementeret med
-en trænet Isolation Forest-model og integreret
-i REST API'et.
-
-Modellen er trænet på syntetiske produktdata og
-er endnu ikke evalueret på faktiske produktdata
-fra Flying Tiger.
-
-Regelbaseret validering og anomalivurdering
-aktiveres fortsat manuelt gennem separate
-API-endpoints.
-
-Automatisk orkestrering af behandlingsflowet
-og videreformidling af Domain Events er endnu
-ikke implementeret.
-
-API'et er afhængigt af, at den trænede modelfil
-er tilgængelig ved initialisering.
+- Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Faktiske AX- og Product Tool-integrationer, sammenligning/sammenlægning af produktdata og automatisk synkronisering er ikke implementeret.
+- ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
+- Validering og anomalivurdering aktiveres manuelt gennem separate API-endpoints. Manuel gennemgang og publicering er endnu ikke eksponeret gennem API'et. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
+- Domain Events lagres i MySQL, men automatisk event-dispatch, message broker, leveringsgarantier og orkestrering er endnu ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
+- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, database-migrations og backup/restore er ikke verificeret som del af den nuværende MVP.
+- Databasen er containeriseret, men FastAPI kører fortsat lokalt. Datalagring er verificeret ved genstart, ikke ved fuldstændig genskabelse af containeren eller tab af datavolumen.
+- Power BI, fuld containerisering og CI/CD er endnu ikke færdigimplementeret.
 
 ## Gruppemedlemmer
 
@@ -283,11 +418,6 @@ er tilgængelig ved initialisering.
 
 ## Anvendelse af AI
 
-Generativ AI, herunder ChatGPT, anvendes som
-støtteværktøj til kodeudvikling, fejlfinding,
-faglig sparring og dokumentation.
+Generativ AI, herunder ChatGPT, anvendes som støtteværktøj til kodeudvikling, fejlfinding, faglig sparring og dokumentation. Gruppen har ansvar for at gennemgå, forstå, teste og kvalitetssikre den genererede kode og de faglige beslutninger.
 
-Gruppen har ansvar for at gennemgå, forstå,
-teste og kvalitetssikre den genererede kode.
-
-Dette afsnit opdateres løbende.
+Dette afsnit opdateres løbende i overensstemmelse med projektets faktiske anvendelse af AI.
