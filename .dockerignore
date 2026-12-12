@@ -40,3 +40,5 @@ docs/
 # Lokale testresultater
 .coverage
 htmlcov/
+
+mock_data/

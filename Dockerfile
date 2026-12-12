@@ -21,10 +21,16 @@ COPY . .
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup appuser
 
+# Opret mappe til mock-systemernes SQLite-databaser
+# Giv applikationsbrugeren de nødvendige skriverettigheder
+RUN mkdir -p /app/mock_data \
+    && chown appuser:appgroup /app/mock_data
+
+# Kør applikationen uden root-rettigheder
 USER appuser
 
-# Dokumentér API'ets interne port
-EXPOSE 8001
+# Dokumentér applikationernes interne porte
+EXPOSE 8001 8004 8005
 
-# Standardkommando til opstart af FastAPI
+# Standardkommando til opstart af Central FastAPI
 CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]

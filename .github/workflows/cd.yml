@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
-            --jq '.workflow_runs | map(select(.head_branch == "feature/ci-cd" or .head_branch == "main")) | length' \
+            --jq '.workflow_runs | map(select(.head_branch == "feature/ci-cd" or .head_branch == "feature/outbound-integration" or .head_branch == "main")) | length' \
             | grep -Eq '^[1-9][0-9]*$'
 
   deploy-staging:
@@ -64,14 +64,42 @@ jobs:
           APP_IMAGE=$(docker image inspect "$TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$REPO@sha256:" | head -n 1)
           test -n "$APP_IMAGE"
           export APP_IMAGE
-          mkdir -p "$TARGET/database"
+          mkdir -p "$TARGET/database/migrations"
           cp docker-compose.deploy.yml "$TARGET/docker-compose.deploy.yml"
           cp database/schema.sql "$TARGET/database/schema.sql"
+          cp database/migrations/002_product_integrations.sql "$TARGET/database/migrations/002_product_integrations.sql"
           cd "$TARGET"
-          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml config --quiet
-          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml up -d --no-build --wait --wait-timeout 180
-          docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml ps
+
+          # Genbruger samme staging-projekt og databasevolume.
+          compose() {
+            docker compose -p flying-tiger-staging --env-file .env.staging -f docker-compose.deploy.yml "$@"
+          }
+          compose config --quiet
+
+          # Stop skrivende applikationer under backup og migration.
+          compose stop api worker
+          compose up -d --no-build --wait --wait-timeout 180 db
+
+          # Beskyt backupfiler og afbryd deployment ved fejl.
+          umask 077
+          mkdir -p backups
+          chmod 700 backups
+          BACKUP=$(mktemp "$TARGET/backups/before-migration-002.XXXXXXXX")
+          compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --single-transaction --no-tablespaces -u root "$MYSQL_DATABASE"' > "$BACKUP"
+          test -s "$BACKUP"
+          grep -q '^-- Dump completed on' "$BACKUP"
+          printf 'Databasebackup verificeret: %s\n' "$BACKUP"
+
+          # Migrationen er idempotent (CREATE TABLE IF NOT EXISTS).
+          compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$MYSQL_DATABASE"' < database/migrations/002_product_integrations.sql
+          compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM product_integrations"'
+
+          # Starter først den nye worker efter gennemført migration.
+          compose up -d --no-build --wait --wait-timeout 180
+          compose ps
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/health
           curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8003/submissions >/dev/null
+          # Verificerer at worker kan nå begge destinationssystemer internt.
+          compose exec -T worker python -c 'import json, os, urllib.request; urls = (os.environ["AX_API_URL"], os.environ["PRODUCT_TOOL_API_URL"]); assert all(json.load(urllib.request.urlopen(url + "/health", timeout=5))["status"] == "healthy" for url in urls)'
           printf '%s\n' "$APP_IMAGE" > deployed-image.txt
           printf '\nDeployment verified: %s\n' "$APP_IMAGE"

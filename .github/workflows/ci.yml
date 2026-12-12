@@ -33,7 +33,7 @@ jobs:
 
       - name: Compile Python code
         run: |
-          python -m compileall domain application infrastructure api tests main.py event_worker.py
+          python -m compileall domain application infrastructure api mock_systems tests main.py event_worker.py
 
       # Starter en isoleret MySQL-testdatabase
       - name: Start test database
@@ -47,6 +47,7 @@ jobs:
             --cov=application \
             --cov=api \
             --cov=infrastructure \
+            --cov=mock_systems \
             --cov=main \
             --cov-report=term-missing \
             --cov-report=xml \
@@ -55,7 +56,7 @@ jobs:
 
       - name: Run Bandit security scan
         run: |
-          bandit -r domain application infrastructure api main.py event_worker.py
+          bandit -r domain application infrastructure api mock_systems main.py event_worker.py
 
       - name: Run dependency security scan
         run: |
@@ -137,13 +138,15 @@ jobs:
       - name: Run end-to-end tests
         env:
           E2E_BASE_URL: http://127.0.0.1:8001
+          E2E_AX_URL: http://127.0.0.1:8004
+          E2E_PRODUCT_TOOL_URL: http://127.0.0.1:8005
         run: |
           python -m pytest tests/e2e/ -v \
             --junitxml=e2e-results.xml
 
       # Publicerer kun efter beståede tests og kun fra de valgte branches
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -152,7 +155,7 @@ jobs:
 
       # Publicerer præcis det image, som er blevet testet
       - name: Publish Docker image
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
         run: |
           IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
           IMAGE_TAG="sha-${GITHUB_SHA}"
@@ -164,7 +167,7 @@ jobs:
           fi
 
       - name: Log out of Container Registry
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd')
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
         run: docker logout ghcr.io
 
       - name: Upload E2E test reports

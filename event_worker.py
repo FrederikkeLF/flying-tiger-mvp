@@ -2,26 +2,29 @@
 import logging
 import time
 
-# Importerer vores konkrete MySQL Adapters
 from infrastructure.database.mysql_submission_repository import (
     MySQLSubmissionRepository
 )
 from infrastructure.database.mysql_event_repository import (
     MySQLEventRepository
 )
-
-# Importerer vores konkrete ML-adapter
+from infrastructure.database.mysql_integration_repository import (
+    MySQLIntegrationRepository
+)
+from infrastructure.integration.http_integration_adapter import (
+    HTTPIntegrationAdapter
+)
 from infrastructure.ml.isolation_forest_adapter import (
     IsolationForestAdapter
 )
 
-# Importerer komponenter til event-drevet behandling
 from application.events.event_dispatcher import EventDispatcher
 from application.events.event_handlers import (
     ValidationHandler,
     AnomalyHandler,
     PublicationHandler
 )
+from application.events.integration_handler import IntegrationHandler
 from application.events.event_processor import EventProcessor
 
 
@@ -34,31 +37,30 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-# Initialiserer og starter vores Event Worker
 def main() -> None:
-
     # Initialiserer konkrete Infrastructure Adapters
     submission_repository = MySQLSubmissionRepository()
     event_repository = MySQLEventRepository()
-
-    # Initialiserer den trænede Machine Learning-model
+    integration_repository = MySQLIntegrationRepository()
+    integration_service = HTTPIntegrationAdapter()
     anomaly_detection_service = IsolationForestAdapter()
 
-    # Initialiserer Event Dispatcher
+    # Fælles retry-konfiguration for handler og processor
+    max_attempts = 3
+
+    # Initialiserer Event Dispatcher og Event Handlers
     dispatcher = EventDispatcher()
-
-    # Initialiserer Event Handlers
-    validation_handler = ValidationHandler(
-        submission_repository
-    )
-
+    validation_handler = ValidationHandler(submission_repository)
     anomaly_handler = AnomalyHandler(
         submission_repository,
         anomaly_detection_service
     )
-
-    publication_handler = PublicationHandler(
-        submission_repository
+    publication_handler = PublicationHandler(submission_repository)
+    integration_handler = IntegrationHandler(
+        submission_repository,
+        integration_repository,
+        integration_service,
+        max_attempts=max_attempts
     )
 
     # Registrerer automatisk regelbaseret validering
@@ -79,11 +81,17 @@ def main() -> None:
         publication_handler.handle
     )
 
+    # Registrerer automatisk overførsel til AX og Product Tool
+    dispatcher.register(
+        "ProductDataPublished",
+        integration_handler.handle
+    )
+
     # Initialiserer Event Processor
     processor = EventProcessor(
         event_repository=event_repository,
         dispatcher=dispatcher,
-        max_attempts=3,
+        max_attempts=max_attempts,
         retry_delay_seconds=10
     )
 
@@ -91,19 +99,14 @@ def main() -> None:
     logger.info("Validation Handler registreret")
     logger.info("Anomaly Handler registreret")
     logger.info("Publication Handler registreret")
+    logger.info("Integration Handler registreret")
     logger.info("Afventer nye Domain Events")
 
     try:
-
         # Undersøger løbende databasen for nye hændelser
         while True:
-
             try:
-
-                # Gennemfører én behandlingsrunde
-                processed_count = (
-                    processor.process_pending_events()
-                )
+                processed_count = processor.process_pending_events()
 
                 if processed_count > 0:
                     logger.info(
@@ -112,18 +115,13 @@ def main() -> None:
                     )
 
             except Exception:
-
                 # Håndterer midlertidige behandlingsfejl
-                logger.exception(
-                    "Fejl under event-behandling"
-                )
+                logger.exception("Fejl under event-behandling")
 
             # Undgår konstant belastning af databasen
             time.sleep(2)
 
     except KeyboardInterrupt:
-
-        # Afslutter Event Worker kontrolleret
         logger.info("Event Worker stoppet")
 
 

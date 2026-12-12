@@ -34,6 +34,9 @@ flowchart TD
     F -->|Manuel godkendelse ved fejlfri validering og ML-vurdering| I
     F -->|Manuel afvisning| K[REJECTED]
     I -->|Automatisk publicering| L[PUBLISHED]
+    L -->|ProductDataPublished| T[Integration Handler]
+    T --> X[AX Mock API]
+    T --> Y[Product Tool Mock API]
     C -.-> J[(MySQL)]
     E -.-> J
     H -.-> J
@@ -50,76 +53,40 @@ Separate translators standardiserer simulerede AX- og Product Tool-data til dom�
 
 ## Projektstruktur
 
-Nedenstående viser projektets centrale mapper og filer (ikke en udtømmende filoversigt).
-
 ```text
 flying-tiger-mvp/
-├── api/   
-├── docker-compose.test.yml
-├── docker-compose.deploy.yml
-├── requirements-dev.txt                           # API-modeller og konvertering
-├── application/                      # Application Services
-│   ├── submit_product_data.py
-│   ├── validate_product_data.py
-│   ├── assess_product_anomaly.py
-│   ├── approve_product_submission.py
-│   ├── reject_product_submission.py
-│   ├── publish_product_data.py
-│   └── events/
-│       ├── __init__.py
-│       ├── event_dispatcher.py
-│       ├── event_handlers.py
-│       └── event_processor.py
-├── data/
-│   └── synthetic_product_data.csv
+├── api/                       # API-modeller
+├── application/               # Application Services
+│   └── events/                # Dispatcher, processor og handlers
+├── domain/                    # Domænemodel og Ports
+├── infrastructure/
+│   ├── acl/                   # Indgående og udgående translators
+│   ├── database/              # MySQL repositories
+│   ├── integration/           # HTTP Integration Adapter
+│   └── ml/                    # Isolation Forest
+├── mock_systems/              # AX og Product Tool API
 ├── database/
 │   ├── schema.sql
 │   └── migrations/
-│       └── 001_event_processing.sql
-├── domain/                           # Domænemodel, regler og Ports
-│   ├── product_data.py
-│   ├── product_submission.py
-│   ├── submission_status.py
-│   ├── validation_service.py
-│   ├── domain_events.py
-│   ├── product_submission_repository.py
-│   ├── anomaly_detection_service.py
-│   └── event_repository.py
-├── infrastructure/
-│   ├── acl/                          # Translators til eksterne formater
-│   ├── database/
-│   │   ├── connection.py
-│   │   ├── mysql_submission_repository.py
-│   │   └── mysql_event_repository.py
-│   ├── ml/
-│   │   ├── generate_training_data.py
-│   │   ├── train_anomaly_model.py
-│   │   └── isolation_forest_adapter.py
-│   └── in_memory_submission_repository.py
+│       ├── 001_event_processing.sql
+│       └── 002_product_integrations.sql
+├── data/
 ├── models/
-│   └── anomaly_model.joblib
 ├── tests/
 │   ├── unit/
 │   ├── integration/
-│   ├── e2e/
-│   ├── __init__.py
-│   ├── test_mysql_rollback.py
-│   ├── test_mysql_integration.py
-│   ├── test_event_retry.py
-│   └── test_event_dead_letter.py
+│   └── e2e/
+├── .github/workflows/         # ci.yml og cd.yml
 ├── .env.example
-├── .gitignore
-├── .dockerignore
 ├── Dockerfile
 ├── docker-compose.yml
+├── docker-compose.test.yml
+├── docker-compose.deploy.yml
 ├── main.py
 ├── event_worker.py
 ├── requirements.txt
+├── requirements-dev.txt
 └── README.md
-├── .github/
-│   └── workflows/
-│       ├── ci.yml
-│       └── cd.yml
 ```
 
 ## Installation og lokal opstart
@@ -129,20 +96,21 @@ flying-tiger-mvp/
 - Git og adgang til det private GitHub-repository.
 - Python 3.12 (udviklingen er gennemført med Python 3.12.6).
 - Docker Desktop eller tilsvarende Docker Engine med Docker Compose.
-- Ledige lokale porte 8001 (API) og 3307 (MySQL), eller tilpasset konfiguration.
+- Ledige lokale porte 8001 (API), 3307 (MySQL), 8004 (AX) og 8005 (Product Tool), eller tilpasset konfiguration.
 
 ### Anbefalet opstart med Docker Compose
 
-Hele applikationen er containeriseret og består af tre services: FastAPI, Event Worker og MySQL.
+Hele applikationen er containeriseret og består af fem services: FastAPI, Event Worker, MySQL, AX Mock API og Product Tool Mock API.
 
-Klon repositoryet, og anvend `feature/ci-cd`, indtil ændringerne er merget til main.
+Klon repositoryet, og anvend `feature/outbound-integration`, indtil ændringerne er merget til main.
 
 Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder.
 
 Start Docker Desktop, og kør følgende fra projektets rodmappe:
 
 ```bash
-docker compose up -d --build
+docker compose build api
+docker compose up -d --no-build --wait
 ```
 
 Kontrollér containerne:
@@ -151,7 +119,7 @@ Kontrollér containerne:
 docker compose ps
 ```
 
-Swagger er tilgængelig på http://127.0.0.1:8001/docs.
+Swagger: [Central API](http://127.0.0.1:8001/docs), [AX](http://127.0.0.1:8004/docs) og [Product Tool](http://127.0.0.1:8005/docs).
 
 Logs kan undersøges med:
 
@@ -166,7 +134,7 @@ Hele applikationen kan stoppes med:
 docker compose down
 ```
 
-Det permanente datavolumen bevares. Anvend ikke `docker compose down -v`, medmindre databasen bevidst skal slettes.
+De tre permanente datavolumes bevares. Anvend ikke `docker compose down -v`, medmindre databasen bevidst skal slettes.
 
 De efterfølgende instruktioner beskriver alternativ lokal Python-afvikling. Lokal afvikling må ikke kombineres med en aktiv containeriseret Event Worker.
 
@@ -177,10 +145,10 @@ git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
 
-Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering.s For den aktuelle CI/CD-version.:
+Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For den aktuelle integrationsversion:
 
 ```bash
-git switch feature/ci-cd
+git switch feature/outbound-integration
 ```
 
 Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
@@ -234,6 +202,8 @@ MYSQL_PASSWORD=your_password_here
 MYSQL_ROOT_PASSWORD=your_root_password_here
 DB_HOST=127.0.0.1
 DB_PORT=3307
+AX_API_URL=http://127.0.0.1:8004
+PRODUCT_TOOL_API_URL=http://127.0.0.1:8005
 ```
 
 `.env` må ikke committes. `.env.example` indeholder kun skabelonværdier. Ændringer af adgangskoder i `.env` ændrer ikke automatisk brugernes adgangskoder i en allerede initialiseret MySQL-database.
@@ -260,6 +230,14 @@ docker compose exec -T db sh -c 'mysql -u root -p"$MYSQL_ROOT_PASSWORD" flying_t
 
 Kontrollér `DESCRIBE domain_events`, rækkeantal og event-status før og efter. Historiske events markeres som `processed` for at undgå automatisk genbehandling; dette er ikke dokumentation for faktisk worker-behandling. Nye events får `pending`. Migrationen er ikke idempotent. Nye installationer anvender det opdaterede schema og skal ikke køre migrationen. MySQL DDL kan ikke generelt rulles tilbage med en almindelig transaktionsrollback.
 
+Hvis `product_integrations` mangler i en eksisterende database, stoppes API og worker, og der tages en verificeret backup før Migration 002:
+
+```bash
+docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root flying_tiger' < database/migrations/002_product_integrations.sql
+```
+
+Kontrollér `SHOW TABLES` og `DESCRIBE product_integrations`. Nye installationer får tabellen fra `schema.sql`. Historiske publiceringer genbehandles ikke automatisk.
+
 ### 6. Klargør ML-modellen
 
 Den trænede model skal være tilgængelig i `models/anomaly_model.joblib`, når API'et startes. Modellen kan genskabes med følgende kommandoer:
@@ -279,7 +257,19 @@ python -m uvicorn main:app --reload --port 8001
 
 Swagger-dokumentation: [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
 
-### 8. Start Event Worker
+### 8. Start mock-systemerne og Event Worker
+
+Start mock-systemerne i hver sin terminal med det virtuelle miljø aktiveret:
+
+```bash
+python -m uvicorn mock_systems.ax_api:app --port 8004
+```
+
+```bash
+python -m uvicorn mock_systems.product_tool_api:app --port 8005
+```
+
+Kontrollér `/health` på begge systemer, før worker startes.
 
 Åbn en anden terminal i projektets rod med det virtuelle miljø aktiveret:
 
@@ -343,7 +333,7 @@ De tre nye Application Services `ApproveProductSubmission`, `RejectProductSubmis
 | Afvisning | PENDING_REVIEW | REJECTED | ProductDataRejected |
 | Publicering | APPROVED | PUBLISHED | ProductDataPublished |
 
-Medarbejderen kan acceptere en statistisk anomali, men kan ikke tilsidesætte obligatoriske valideringsfejl. Anomaly score og valideringsfejl bevares. Ugyldige handlinger returnerer HTTP 409, og ukendte indsendelser returnerer HTTP 404. Status og nye hændelser lagres atomisk i MySQL. Publicering er intern frigivelse, ikke overførsel til AX eller Product Tool.
+Medarbejderen kan acceptere en statistisk anomali, men kan ikke tilsidesætte obligatoriske valideringsfejl. Anomaly score og valideringsfejl bevares. Ugyldige handlinger returnerer HTTP 409, og ukendte indsendelser returnerer HTTP 404. Status og nye hændelser lagres atomisk i MySQL. Publicering er intern frigivelse og udløser efterfølgende automatisk overførsel til de simulerede systemer. Status `published` er ikke i sig selv en leveringsbekræftelse.
 
 ## Machine Learning og anomalidetektion
 
@@ -374,11 +364,13 @@ MySQL 8.4 fungerer som operationel database (OLTP). Databasen kører i en separa
 | `product_submissions` | Produktdata, identitet, status, valideringstilstand, anomaly score og tidsstempler |
 | `validation_errors` | Regelbaserede valideringsfejl i deres oprindelige rækkefølge |
 | `domain_events` | Historik over registrerede domænehændelser |
+| `product_integrations` | Status, forsøg, fejl og tidsstempler pr. destination |
 
 ```mermaid
 erDiagram
     PRODUCT_SUBMISSIONS ||--o{ VALIDATION_ERRORS : har
     PRODUCT_SUBMISSIONS ||--o{ DOMAIN_EVENTS : registrerer
+    PRODUCT_SUBMISSIONS ||--o{ PRODUCT_INTEGRATIONS : har
     PRODUCT_SUBMISSIONS {
         char submission_id PK
         varchar sku
@@ -401,6 +393,16 @@ erDiagram
         char submission_id FK
         varchar error_message
         int error_order
+    }
+    PRODUCT_INTEGRATIONS {
+        char submission_id PK, FK
+        enum destination PK
+        enum status
+        int attempt_count
+        varchar last_error
+        datetime created_at
+        datetime updated_at
+        datetime completed_at
     }
     DOMAIN_EVENTS {
         char event_id PK
@@ -446,6 +448,10 @@ flowchart TD
     E --> F[Validation Handler]
     E --> G[Anomaly Handler]
     E --> H[Publication Handler]
+    E --> T[Integration Handler]
+    T --> X[AX Mock API]
+    T --> Y[Product Tool Mock API]
+    T --> B
     F --> I[Application Services]
     G --> I
     H --> I
@@ -458,6 +464,7 @@ flowchart TD
 | ProductDataReceived | ValidationHandler: regelbaseret validering |
 | ProductDataValidated | AnomalyHandler: ML ved fejlfri validering |
 | ProductDataApproved | PublicationHandler: intern publicering |
+| ProductDataPublished | IntegrationHandler: overførsel til begge mock-systemer |
 | Øvrige hændelser | Ingen automatisk handling; registreres som behandlet |
 
 ### Behandlingstilstand og robusthed
@@ -494,67 +501,60 @@ Tallene beskriver MVP'ens API-flow, ikke målte tids- eller omkostningsbesparels
 
 Dette er en lokal udviklingsopsætning og ikke en fuldstændig produktionssikkerhedsløsning.
 
+## Udgående systemintegration (Step 14)
+
+`IntegrationHandler` reagerer på `ProductDataPublished` og initialiserer to registreringer gennem `IntegrationRepository`. `ProductIntegrationService` er Outbound Port, og `HTTPIntegrationAdapter` anvender separate Outbound ACL-translators. AX modtager vægt i kg; Product Tool modtager gram. Begge mock-API'er gemmer data i hver sin SQLite-database via idempotent `PUT /products/{submission_id}`. `GET /products/{submission_id}` verificerer leveringen.
+
+| Status | Betydning |
+|---|---|
+| pending | Afventer overførsel |
+| succeeded | Bekræftet overførsel |
+| failed | Fejl, kan genforsøges |
+| dead_letter | Maksimalt antal registrerede fejl nået |
+
+`product_integrations` har sammensat primærnøgle (`submission_id`, `destination`). Forsøg registreres pr. destination, og succesfulde destinationer springes over ved retry. Event Processor planlægger genforsøg efter 10 sekunder og stopper efter tre registrerede eventfejl. Event- og destinationstællere kan afvige ved nedbrud eller databasefejl. Idempotent PUT reducerer dubletter, men der er ingen distributed transaction eller exactly-once-garanti. Én worker er forudsat.
+
+RabbitMQ er foreløbigt fravalgt til fordel for den eksisterende persistente databasebaserede event-mekanisme. Ingen forbindelse til virkelige AX- eller Product Tool-systemer.
+
+### Verificerede lokale scenarier
+
+| Scenarie | Resultat |
+|---|---|
+| Normalt produkt (FT-15001) | Begge destinationer succeeded |
+| Mangelfuldt produkt (FT-15002) | Ingen overførsel |
+| Anomali (FT-15003) | Overførsel efter manuel godkendelse |
+| Nedbrud (FT-15004) | AX succeeded, Product Tool dead_letter efter tre forsøg |
+| Kontrolleret retry (FT-15006) | AX ét forsøg, Product Tool to forsøg |
+| Gentagen publiceringshændelse | Uændrede integrationsregistreringer |
+| Docker (FT-16001) | Begge destinationer registreret; data bevaret efter genskabelse |
+
+Testdata er syntetiske, herunder bevidst fremprovokerede fejl. Historiske indsendelser kan mangle integrationsregistreringer. Lokale mock-data blev ikke automatisk migreret til de nye Docker-volumes. Dette skal indgå i afgrænsningen af BI-målinger.
+
 ## Containerisering og Docker Architecture
 
-Applikationen anvender Docker Compose til koordinering af tre separate containere.
-
-| Service | Container | Formål |
+| Service | Formål | Development-port |
 |---|---|---|
-| api | flying-tiger-api | FastAPI og REST API |
-| worker | flying-tiger-worker | Automatisk event-behandling |
-| db | flying-tiger-db | MySQL og permanent datalagring |
-
-API og Event Worker anvender samme Docker Image baseret på Python 3.12-slim, men afvikles som separate processer med forskellige startkommandoer.
+| db | MySQL, operationelle data og events | 3307 |
+| api | Central FastAPI | 8001 |
+| worker | Event-behandling og integration | Intern |
+| ax-mock | Simuleret AX, SQLite | 8004 |
+| product-tool-mock | Simuleret Product Tool, SQLite | 8005 |
 
 ```mermaid
 flowchart TD
-    U[Swagger / API Client]
+    U[Swagger / API Client] --> A[Central API]
     subgraph Docker Compose
-        A[FastAPI Container]
-        W[Event Worker Container]
-        D[(MySQL Container)]
-        A -->|db:3306| D
-        W -->|db:3306| D
+        A --> D[(MySQL)]
+        W[Event Worker] --> D
+        W -->|HTTP PUT| X[AX Mock API]
+        W -->|HTTP PUT| Y[Product Tool Mock API]
+        X --> XV[(ax_data)]
+        Y --> YV[(product_tool_data)]
+        D --> DV[(mysql_data)]
     end
-    U -->|127.0.0.1:8001| A
-    D --> V[(Persistent Volume)]
 ```
 
-### Docker Networking
-
-API og Event Worker kommunikerer med MySQL gennem Docker Compose-netværket. Servicenavnet `db` fungerer som internt hostname.
-
-Den eksisterende databaseadapter understøtter både lokal og containeriseret afvikling gennem miljøvariabler uden ændringer i applikationskoden.
-
-### Sikkerhed og drift
-
-- API og Event Worker afvikles med en bruger uden root-rettigheder.
-- `.dockerignore` udelader lokale miljøvariabler, Git-historik og udviklingsfiler fra build context.
-- Databaseoplysninger tilføres ved opstart gennem miljøvariabler.
-- API og Worker modtager ikke MySQLs root-adgangskode.
-- API og MySQL eksponeres kun på computerens lokale loopback-adresse.
-- API og Worker afventer MySQLs health check ved opstart.
-- API og MySQL har health checks.
-- Containerne anvender restart-politikken `unless-stopped`.
-- MySQL-data bevares i det navngivne Docker Volume `mysql_data`.
-
-Containeriseringen understøtter Separation of Concerns, Infrastructure as Code, Reproducibility, Portability og Recoverability.
-
-### Verificerede containertests
-
-| Test | Resultat |
-|---|---|
-| Docker Compose-konfiguration | Bestået |
-| Build af Docker Image | Bestået |
-| Opstart af alle tre containere | Bestået |
-| Kommunikation gennem Docker Network | Bestået |
-| Adgang til Swagger | Bestået |
-| Hentning af eksisterende produktdata | Bestået |
-| Automatisk behandlingsflow for FT-13001 | Bestået, published |
-| Fjernelse og genskabelse af containere | Bestået |
-| Permanent datalagring efter genskabelse | Bestået |
-
-Testene er gennemført i det lokale udviklingsmiljø. Containerisering er ikke i sig selv dokumentation for ekstern deployment eller produktionsparathed.
+De fire Python-services genbruger ét Python 3.12-slim image og kører som non-root med forskellige startkommandoer. Worker bruger `db:3306`, `http://ax-mock:8004` og `http://product-tool-mock:8005`. Offentliggjorte porte er begrænset til loopback. Health checks anvendes ved opstart; worker har ikke selvstændig health check. Secrets udelades fra Git og build context. MySQL og mock-systemerne har separate navngivne volumes. Genskabelse af containere uden `-v` er verificeret lokalt; tab af volumes er ikke testet.
 
 ## Test og kvalitetssikring
 
@@ -627,7 +627,7 @@ Integrationstesten gennemfører modtagelse, validering, faktisk ML-baseret anoma
 Python-syntaks kan kontrolleres med:
 
 ```bash
-python -m compileall domain application infrastructure api tests main.py event_worker.py
+python -m compileall domain application infrastructure api mock_systems tests main.py event_worker.py
 ```
 
 Den udvidede automatiserede testpakke er integreret i GitHub Actions. De tidligere scriptbaserede tests bevares som supplerende lokale tests. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
@@ -638,22 +638,13 @@ Projektet anvender GitHub Actions til automatiseret kvalitetssikring, sikkerheds
 
 ### Automatiseret teststrategi
 
-Teststrategien tager udgangspunkt i Test Pyramid med flest isolerede Unit Tests og færre omfattende End-to-End Tests.
+| Testområde | Antal tests |
+|---|---:|
+| Unit og Integration Tests | 266 |
+| End-to-End Tests | 5 |
+| Samlet | 271 |
 
-| Testområde | Antal tests | Resultat |
-|---|---:|---|
-| Domain Unit Tests | 70 | Bestået |
-| Application Service Tests | 20 | Bestået |
-| API Integration Tests | 24 | Bestået |
-| MySQL Integration Tests | 10 | Bestået |
-| Machine Learning Tests | 31 | Bestået |
-| Event Processing Tests | 7 | Bestået |
-| End-to-End Tests | 5 | Bestået |
-| **Samlet** | **167** | **Bestået** |
-
-Den automatiserede testpakke er verificeret både lokalt og på GitHubs Linux-baserede runners. Statement Coverage udgør 92,47 % af 717 målte statements, hvoraf 663 er afviklet under testene.
-
-Coverage-målingen omfatter ikke kodeafvikling i separate containere under End-to-End Tests. Høj testdækning er ikke ensbetydende med fuldstændig funktionel korrekthed.
+Den lokale regressionstest er gennemført med alle tests bestået ifølge udviklerens bekræftelse. Senest dokumenterede statement coverage er 93,78 % (258 tests før de sidste otte URL-sikkerhedstests). Minimumskravet er 85 %. Den endelige coverage og CI-resultater for Step 14 indsættes efter verificering på GitHub. Coverage omfatter ikke kodeafvikling i separate E2E-containere. Tidligere Step 13: 167 tests og 92,47 % coverage verificeret på GitHub.
 
 ### Lokal afvikling af automatiserede tests
 
@@ -672,7 +663,7 @@ docker compose -p flying-tiger-test -f docker-compose.test.yml up -d --wait
 Afvikl Unit og Integration Tests:
 
 ```bash
-python -m pytest tests/unit/ tests/integration/ --cov=domain --cov=application --cov=api --cov=infrastructure --cov=main --cov-report=term-missing
+python -m pytest tests/unit/ tests/integration/ --cov=domain --cov=application --cov=api --cov=infrastructure --cov=mock_systems --cov=main --cov-report=term-missing --cov-fail-under=85
 ```
 
 Generér eventuelt en HTML-baseret coverage-rapport:
@@ -681,7 +672,7 @@ Generér eventuelt en HTML-baseret coverage-rapport:
 python -m coverage html
 ```
 
-End-to-End Tests kræver en kørende API, Event Worker og MySQL-database:
+End-to-End Tests kræver alle fem services. `E2E_BASE_URL`, `E2E_AX_URL` og `E2E_PRODUCT_TOOL_URL` kan konfigureres til det valgte miljø:
 
 ```bash
 python -m pytest tests/e2e/ -v
@@ -706,7 +697,7 @@ Projektet integrerer sikkerhedskontroller tidligt i udviklingsprocessen efter Sh
 | pip check | Kontrol af dependency-kompatibilitet | Ingen konflikter |
 | Container Security Verification | Kontrol af non-root-bruger og fravær af `.env` | Bestået |
 
-Bandit har undersøgt 1.481 kodelinjer uden rapporterede fund.
+Step 14: Bandit har undersøgt 2.284 kodelinjer uden rapporterede fund efter en afgrænset B310-undtagelse ved `urlopen()`. HTTP/HTTPS-validering af konfigurationsstyrede destinationer er verificeret med otte tests. Undtagelsen er en risikoaccept i MVP-miljøet, ikke fuldstændig SSRF- eller redirect-beskyttelse. pip-audit er gennemført lokalt.
 
 Resultaterne er øjebliksbilleder fra gennemførte scanninger og udgør ikke en fuldstændig sikkerhedsrevision.
 
@@ -754,8 +745,8 @@ Dette understøtter Traceability og reproducerbar deployment. Automatisk rollbac
 | Development | docker-compose.yml | API: 8001 |
 | Test | docker-compose.test.yml | MySQL: 3308 |
 | CI | Midlertidigt GitHub Actions-miljø | API: 8001 |
-| Manuel staging | docker-compose.deploy.yml | API: 8002 |
-| Automatiseret staging | docker-compose.deploy.yml | API: 8003 |
+| Manuel staging | docker-compose.deploy.yml | API: 8002, AX: 8014, Product Tool: 8015 |
+| Automatiseret staging | docker-compose.deploy.yml | API: 8003, AX: 8014, Product Tool: 8015 |
 
 Development, Test og Staging anvender separate databaser. Staging henter det publicerede image fra GHCR frem for at bygge applikationen lokalt.
 
@@ -787,7 +778,7 @@ Selve deployment-processen omfatter:
 - Autentifikation til GHCR med GitHub Actions-token.
 - Download af verificeret Docker Image.
 - Identifikation af image-digest.
-- Opstart eller opdatering af API, Event Worker og MySQL.
+- Backup og Migration 002 før opstart af alle fem services (opdateret workflow, endnu ikke verificeret på staging).
 - API Health Check og databasebaseret Smoke Test.
 - Registrering af det deployede image.
 
@@ -801,7 +792,9 @@ GitHub Actions anvender midlertidige tokens med afgrænsede rettigheder til publ
 
 Den separate macOS-bruger og det separate Docker-miljø reducerer risikoen for påvirkning af udviklingsmiljøet. Dette er dog ikke en fuldstændig sikkerhedsisolering.
 
-### Verificerede CI/CD-resultater
+### Verificerede CI/CD-resultater (Step 13)
+
+Resultaterne nedenfor vedrører den tidligere version. Step 14-workflows er opdateret, men afventer GitHub-verificering og ny staging-deployment.
 
 | Kontrol | Resultat |
 |---|---|
@@ -860,8 +853,11 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 - [x] Containeriseret integrationstest
 - [x] Permanent datalagring efter genskabelse af containere
 - [x] Udvidet automatiseret testdækning
-- [x] 167 automatiserede Unit, Integration og End-to-End Tests
-- [x] Statement Coverage på 92,47 %
+- [x] 271 automatiserede Unit, Integration og End-to-End Tests (lokalt)
+- [x] Udgående ACL, HTTP Adapter og to mock-systemer
+- [x] Integrationsstatus, retry og idempotency
+- [ ] CI og staging-deployment af Step 14 verificeret
+- [x] Coverage over 85 % (senest dokumenteret 93,78 %)
 - [x] DevSecOps med Bandit og pip-audit
 - [x] Continuous Integration med GitHub Actions
 - [x] Automatiseret Docker Build
@@ -874,12 +870,12 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 
 ## Nuværende begrænsninger
 
-- Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Faktiske AX- og Product Tool-integrationer, sammenligning/sammenlægning af produktdata og automatisk synkronisering er ikke implementeret.
+- Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Integration er demonstreret mod simulerede AX- og Product Tool-systemer. Virkelige systemintegrationer, sammenligning/sammenlægning og løbende synkronisering er ikke implementeret.
 - ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
-- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering i domænet er et internt statusskift, ikke faktisk overførsel til eksterne systemer.
+- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering er et internt statusskift, der udløser integration til mock-systemerne; ekstern leveringsstatus registreres separat.
 - Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
-- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiserede database-migrations og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
-- Hele applikationen er containeriseret, testet lokalt og i GitHub Actions samt deployet automatisk til et separat lokalt staging-miljø.
+- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiseret staging-migration og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
+- Den udvidede applikation er containeriseret og testet lokalt. Tidligere version er verificeret i GitHub Actions og automatisk staging; den udvidede version afventer denne verificering.
 - Deployment er ikke gennemført på en ekstern cloud-server.
 - Deployment udløses manuelt via Git-tags, hvorefter processen afvikles automatisk.
 - Den midlertidige Self-Hosted Runner kræver manuel registrering og en aktiv Docker Engine.
@@ -888,7 +884,7 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 - API-health check verificerer tilgængelighed. Databaseadgang verificeres separat gennem Smoke Tests. Worker har ikke selvstændig health check.
 - Automatiseret rollback, scanning af Docker Images på OS-niveau og centraliseret produktionsmonitorering er ikke implementeret.
 - Sikkerhedsscanningerne har ikke identificeret kendte sårbarheder, men udgør ikke en fuldstændig sikkerhedsrevision. Tidligere eksponerede udviklingsadgangskoder skal udskiftes.
-- Power BI og den analytiske datamodel er endnu ikke verificeret som del af den samlede løsning.
+- Power BI og den analytiske datamodel håndteres separat af Doha og er endnu ikke verificeret som del af den samlede løsning.
 
 ## Gruppemedlemmer
 
