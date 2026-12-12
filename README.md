@@ -28,6 +28,24 @@ Løsningen tager udgangspunkt i Domain-Driven Design
 - `main.py` – API-applikation.
 - `requirements.txt` – Python-pakker og versionsnumre.
 - `api/` – API-modeller og konvertering mellem API og domænemodel.
+application/
+    assess_product_anomaly.py
+
+data/
+    synthetic_product_data.csv
+
+domain/
+    anomaly_detection_service.py
+
+infrastructure/
+    ml/
+        __init__.py
+        generate_training_data.py
+        train_anomaly_model.py
+        isolation_forest_adapter.py
+
+models/
+    anomaly_model.joblib
 
 ## Installation
 
@@ -84,6 +102,65 @@ http://127.0.0.1:8001/docs
 | POST | /submissions/ax | Modtager simulerede AX-data |
 | POST | /submissions/product-tool | Modtager simulerede Product Tool-data |
 | POST | /submissions/{submission_id}/validate | Gennemfører regelbaseret kvalitetssikring |
+- POST /submissions/{submission_id}/assess-anomaly
+  - Gennemfører ML-baseret anomalivurdering af
+    regelbaseret validerede produktdata.
+
+    ## Machine Learning og anomalidetektion
+
+Løsningen anvender Isolation Forest fra Scikit-learn
+til identificering af statistisk usædvanlige produktdata.
+
+Modellen er trænet på 1.000 syntetiske produktobservationer
+med følgende fire inputvariabler:
+
+- Vægt i gram
+- Højde i centimeter
+- Bredde i centimeter
+- Længde i centimeter
+
+Isolation Forest anvendes som en unsupervised
+Machine Learning-model, der identificerer afvigelser
+uden behov for på forhånd klassificerede anomalier.
+
+Modellen er integreret gennem AnomalyDetectionService,
+som fungerer som en Outbound Port i domænelaget.
+
+IsolationForestAdapter fungerer som den konkrete
+implementering i Infrastructure-laget.
+
+Application Service AssessProductAnomaly koordinerer
+anomalivurderingen, mens ProductSubmission håndhæver
+forretningsreglerne og afgør indsendelsens status.
+
+Produkter uden identificerede anomalier godkendes
+automatisk, mens identificerede anomalier kræver
+manuel gennemgang.
+
+### Generering af træningsdata og træning af modellen
+
+Træningsdata kan genereres med:
+
+    python -m infrastructure.ml.generate_training_data
+
+Modellen kan trænes med:
+
+    python -m infrastructure.ml.train_anomaly_model
+
+Den trænede model gemmes i models/anomaly_model.joblib.
+
+### Evaluering af modellen
+
+Modellen blev indledningsvist afprøvet på seks
+konstruerede testobservationer, hvoraf fem blev
+klassificeret som forventet.
+
+Efter integration i REST API'et blev syv manuelle
+integrationstests gennemført med succes.
+
+Modellen er trænet på syntetiske data, og resultaterne
+kan derfor ikke generaliseres til Flying Tigers
+faktiske produktdata uden yderligere evaluering.
 
 ## Implementeringsstatus
 
@@ -110,7 +187,7 @@ http://127.0.0.1:8001/docs
 - [x] Application Service til domænevalidering
 - [x] Integration af regelbaseret validering i REST API
 - [ ] MySQL
-- [ ] Machine Learning
+- [x] Machine Learning
 - [ ] Event-Driven Integration
 - [ ] Power BI
 - [ ] Docker
@@ -121,9 +198,6 @@ http://127.0.0.1:8001/docs
 
 Domænemodellen er foreløbig testet gennem manuelle
 funktionstests i Python.
-
-ML-resultater simuleres på nuværende tidspunkt,
-og publicering er implementeret som et statusskift.
 
 Der er endnu ikke etableret integration til AX
 eller Product Tool.
@@ -179,6 +253,25 @@ faktiske systemer.
 Sammenligning af uoverensstemmelser, sammenlægning
 af produktdata og automatisk synkronisering mellem
 systemerne er endnu ikke implementeret.
+
+ML-baseret anomalivurdering er implementeret med
+en trænet Isolation Forest-model og integreret
+i REST API'et.
+
+Modellen er trænet på syntetiske produktdata og
+er endnu ikke evalueret på faktiske produktdata
+fra Flying Tiger.
+
+Regelbaseret validering og anomalivurdering
+aktiveres fortsat manuelt gennem separate
+API-endpoints.
+
+Automatisk orkestrering af behandlingsflowet
+og videreformidling af Domain Events er endnu
+ikke implementeret.
+
+API'et er afhængigt af, at den trænede modelfil
+er tilgængelig ved initialisering.
 
 ## Gruppemedlemmer
 
