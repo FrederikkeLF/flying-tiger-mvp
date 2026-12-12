@@ -1,5 +1,5 @@
 # Importerer FastAPI-frameworket til udvikling af vores API
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 
 # Importerer API-modeller til modtagelse og returnering af data
 from api.schemas import ProductDataRequest, SubmissionResponse
@@ -31,6 +31,10 @@ from infrastructure.ml.isolation_forest_adapter import IsolationForestAdapter
 from application.approve_product_submission import ApproveProductSubmission
 from application.reject_product_submission import RejectProductSubmission
 from application.publish_product_data import PublishProductData
+
+from domain.submission_status import SubmissionStatus
+
+from api.security import require_employee
 
 # Initialiserer API-applikationen med navn, beskrivelse og versionsnummer
 app = FastAPI(
@@ -99,17 +103,27 @@ def create_submission(
     # Konverterer domæneobjektet til API'ets Response Model
     return SubmissionResponse.from_domain(submission)
 
-# Endpoint til hentning af alle registrerede produktindsendelser.
-# Kan senere anvendes til at skabe et overblik over
-# produktindsendelser og deres behandlingsstatus.
+# Henter produktindsendelser med valgfri statusfiltrering.
+# Understøtter blandt andet en kø til manuel gennemgang.
 @app.get(
     "/submissions",
-    response_model=list[SubmissionResponse]
+    response_model=list[SubmissionResponse],
+    dependencies=[Depends(require_employee)]
 )
-def get_submissions() -> list[SubmissionResponse]:
+def get_submissions(
+    status: SubmissionStatus | None = None
+) -> list[SubmissionResponse]:
 
-    # Henter alle produktindsendelser gennem repositoryet
+    # Henter produktindsendelser gennem repositoryet
     submissions = repository.get_all()
+
+    # Filtrerer efter status, hvis en status er angivet
+    if status is not None:
+        submissions = [
+            submission
+            for submission in submissions
+            if submission.status == status
+        ]
 
     # Konverterer alle domæneobjekter til API Response Models
     return [
@@ -120,8 +134,12 @@ def get_submissions() -> list[SubmissionResponse]:
 # Endpoint til hentning af en specifik produktindsendelse
 # ud fra dens unikke Submission ID.
 @app.get(
-    "/submissions/{submission_id}",
-    response_model=SubmissionResponse
+      "/submissions/{submission_id}",
+
+    response_model=SubmissionResponse,
+
+    dependencies=[Depends(require_employee)]
+
 )
 def get_submission(
     submission_id: str
@@ -198,6 +216,7 @@ def create_product_tool_submission(
     "/submissions/{submission_id}/validate",
     response_model=SubmissionResponse,
     status_code=200,
+    dependencies=[Depends(require_employee)],
     responses={
         404: {"description": "Produktindsendelsen findes ikke"},
         409: {"description": "Ugyldig status for validering"}
@@ -236,7 +255,8 @@ def validate_submission(
 # må gennemgå anomalivurderingen.
 @app.post(
     "/submissions/{submission_id}/assess-anomaly",
-    response_model=SubmissionResponse
+    response_model=SubmissionResponse,
+    dependencies=[Depends(require_employee)]
 )
 def assess_submission_anomaly(
     submission_id: str
@@ -272,6 +292,7 @@ def assess_submission_anomaly(
     "/submissions/{submission_id}/approve",
     response_model=SubmissionResponse,
     status_code=200,
+    dependencies=[Depends(require_employee)],
     responses={
         404: {"description": "Produktindsendelsen findes ikke"},
         409: {"description": "Manuel godkendelse er ikke tilladt"}
@@ -307,6 +328,7 @@ def approve_submission(
     "/submissions/{submission_id}/reject",
     response_model=SubmissionResponse,
     status_code=200,
+    dependencies=[Depends(require_employee)],
     responses={
         404: {"description": "Produktindsendelsen findes ikke"},
         409: {"description": "Afvisning er ikke tilladt"}
@@ -342,6 +364,7 @@ def reject_submission(
     "/submissions/{submission_id}/publish",
     response_model=SubmissionResponse,
     status_code=200,
+    dependencies=[Depends(require_employee)],
     responses={
         404: {"description": "Produktindsendelsen findes ikke"},
         409: {"description": "Publicering er ikke tilladt"}

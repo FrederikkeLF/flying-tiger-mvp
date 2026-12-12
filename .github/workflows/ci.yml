@@ -114,6 +114,8 @@ jobs:
           MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
           DB_HOST=127.0.0.1
           DB_PORT=3307
+          REVIEW_USERNAME=ci_employee
+          REVIEW_PASSWORD=$(openssl rand -hex 24)
           EOF
           chmod 600 .env
 
@@ -146,7 +148,7 @@ jobs:
 
       # Publicerer kun efter beståede tests og kun fra de valgte branches
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration' || github.ref == 'refs/heads/feature/review-access-control')
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -155,7 +157,7 @@ jobs:
 
       # Publicerer præcis det image, som er blevet testet
       - name: Publish Docker image
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration' || github.ref == 'refs/heads/feature/review-access-control')
         run: |
           IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
           IMAGE_TAG="sha-${GITHUB_SHA}"
@@ -167,7 +169,7 @@ jobs:
           fi
 
       - name: Log out of Container Registry
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration')
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/ci-cd' || github.ref == 'refs/heads/feature/outbound-integration' || github.ref == 'refs/heads/feature/review-access-control')
         run: docker logout ghcr.io
 
       - name: Upload E2E test reports

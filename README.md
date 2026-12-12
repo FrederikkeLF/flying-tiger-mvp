@@ -55,7 +55,7 @@ Separate translators standardiserer simulerede AX- og Product Tool-data til dom�
 
 ```text
 flying-tiger-mvp/
-├── api/                       # API-modeller
+├── api/                       # API-modeller og adgangskontrol (security.py)
 ├── application/               # Application Services
 │   └── events/                # Dispatcher, processor og handlers
 ├── domain/                    # Domænemodel og Ports
@@ -102,7 +102,7 @@ flying-tiger-mvp/
 
 Hele applikationen er containeriseret og består af fem services: FastAPI, Event Worker, MySQL, AX Mock API og Product Tool Mock API.
 
-Klon repositoryet, og anvend `feature/outbound-integration`, indtil ændringerne er merget til main.
+Klon repositoryet, og anvend `feature/review-access-control`, indtil ændringerne er merget til main.
 
 Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder.
 
@@ -148,7 +148,7 @@ cd flying-tiger-mvp
 Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For den aktuelle integrationsversion:
 
 ```bash
-git switch feature/outbound-integration
+git switch feature/review-access-control
 ```
 
 Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
@@ -193,7 +193,7 @@ Windows (PowerShell):
 Copy-Item .env.example .env
 ```
 
-Erstat begge adgangskode-placeholders med forskellige stærke, lokale adgangskoder. Behold som udgangspunkt følgende konfiguration:
+Erstat adgangskode-placeholders med forskellige stærke, lokale adgangskoder. Behold som udgangspunkt følgende konfiguration:
 
 ```dotenv
 MYSQL_DATABASE=flying_tiger
@@ -204,7 +204,11 @@ DB_HOST=127.0.0.1
 DB_PORT=3307
 AX_API_URL=http://127.0.0.1:8004
 PRODUCT_TOOL_API_URL=http://127.0.0.1:8005
+REVIEW_USERNAME=employee
+REVIEW_PASSWORD=
 ```
+
+Generér en unik medarbejderadgangskode med `python -c "import secrets; print(secrets.token_urlsafe(24))"` og indsæt den i `.env` uden at dele den. Brug ASCII-loginoplysninger til HTTP Basic. Kun API-containeren modtager medarbejderens loginoplysninger. Ved lokal Python-afvikling indlæses `.env` gennem den eksisterende konfiguration.
 
 `.env` må ikke committes. `.env.example` indeholder kun skabelonværdier. Ændringer af adgangskoder i `.env` ændrer ikke automatisk brugernes adgangskoder i en allerede initialiseret MySQL-database.
 
@@ -283,11 +287,22 @@ API'et og worker kører lokalt i separate Python-processer, mens databasen køre
 
 ## API-endpoints
 
+### Adgangskontrol
+
+HTTP Basic Authentication implementeres i `api/security.py` med `require_employee` som FastAPI-dependency. Én konfigureret medarbejderkonto giver adgang til beskyttede funktioner. Brugernavn og adgangskode hentes fra miljøvariabler og sammenlignes med `secrets.compare_digest`. Ugyldige eller manglende loginoplysninger afvises med HTTP 401; manglende konfiguration afvises med HTTP 503 ved et loginforsøg. Der er ikke individuel brugerstyring eller rollehierarki.
+
+| Adgang | Endpoints |
+|---|---|
+| Uden login | GET `/`, GET `/health`, POST `/submissions`, POST `/submissions/ax`, POST `/submissions/product-tool` |
+| Medarbejderlogin | GET `/submissions`, GET `/submissions/{submission_id}`, POST `/submissions/{submission_id}/validate`, `/assess-anomaly`, `/approve`, `/reject`, `/publish` (samme ID-præfiks) |
+
+Event Worker anvender Application Services direkte og påvirkes ikke af API-adgangskontrollen. HTTP Basic over lokal HTTP er en demonstrationsløsning; ekstern anvendelse kræver HTTPS og yderligere sikkerhedsforanstaltninger.
+
 | Metode | Endpoint | Formål |
 |---|---|---|
 | GET | `/` | API-information |
 | GET | `/health` | Grundlæggende health-endpoint (ikke en dokumenteret database-readiness-test) |
-| GET | `/submissions` | Henter alle produktindsendelser, nyeste først |
+| GET | `/submissions` | Henter produktindsendelser, nyeste først, med valgfrit statusfilter |
 | POST | `/submissions` | Opretter en produktindsendelse i domænets format |
 | GET | `/submissions/{submission_id}` | Henter en specifik indsendelse |
 | POST | `/submissions/ax` | Modtager simulerede AX-data |
@@ -298,7 +313,13 @@ API'et og worker kører lokalt i separate Python-processer, mens databasen køre
 | POST | `/submissions/{submission_id}/reject` | Manuel afvisning af en indsendelse til gennemgang |
 | POST | `/submissions/{submission_id}/publish` | Intern publicering af godkendte produktdata |
 
+### Review-kø
+
+`GET /submissions?status=pending_review` viser indsendelser til manuel gennemgang med produktdata, valideringsfejl og anomaly score. Parameteren anvender domænets `SubmissionStatus` Enum. Uden filter returneres alle indsendelser; uden match returneres en tom liste; ugyldig status giver HTTP 422. Filtrering sker i Python efter hentning fra repositoryet. Ved større datamængder bør filtrering og pagination ske i databasen.
+
 ### Eksempel på behandlingsflow i Swagger
+
+Brug Swagger-knappen **Authorize** med medarbejderens konfigurerede loginoplysninger før kald til beskyttede endpoints. Produktindsendelse kræver ikke login.
 
 1. Opret en indsendelse gennem `POST /submissions/ax` med følgende simulerede data:
 
@@ -640,11 +661,11 @@ Projektet anvender GitHub Actions til automatiseret kvalitetssikring, sikkerheds
 
 | Testområde | Antal tests |
 |---|---:|
-| Unit og Integration Tests | 266 |
+| Unit og Integration Tests | 294 |
 | End-to-End Tests | 5 |
-| Samlet | 271 |
+| Samlet | 299 |
 
-Den lokale regressionstest er gennemført med alle tests bestået ifølge udviklerens bekræftelse. Senest dokumenterede statement coverage er 93,78 % (258 tests før de sidste otte URL-sikkerhedstests). Minimumskravet er 85 %. Den endelige coverage og CI-resultater for Step 14 indsættes efter verificering på GitHub. Coverage omfatter ikke kodeafvikling i separate E2E-containere. Tidligere Step 13: 167 tests og 92,47 % coverage verificeret på GitHub.
+Step 15: 294 Unit og Integration Tests samt 5 E2E-tests er bestået lokalt. Statement coverage er 93,92 % (minimum 85 %). De 28 nye tests omfatter 25 sikkerhedstests og 3 tests af statusfiltrering. En eksisterende Starlette-deprecation-advarsel afventer afklaring. Coverage omfatter ikke kodeafvikling i separate E2E-containere. Step 15 afventer CI-verificering. Step 14: 271/271 tests og 93,81 % coverage verificeret på GitHub. Step 13: 167 tests og 92,47 % coverage verificeret på GitHub.
 
 ### Lokal afvikling af automatiserede tests
 
@@ -672,7 +693,7 @@ Generér eventuelt en HTML-baseret coverage-rapport:
 python -m coverage html
 ```
 
-End-to-End Tests kræver alle fem services. `E2E_BASE_URL`, `E2E_AX_URL` og `E2E_PRODUCT_TOOL_URL` kan konfigureres til det valgte miljø:
+End-to-End Tests kræver alle fem services. `E2E_BASE_URL`, `E2E_AX_URL` og `E2E_PRODUCT_TOOL_URL` kan konfigureres til det valgte miljø. Testklienten læser `REVIEW_USERNAME` og `REVIEW_PASSWORD` fra miljøet (lokalt som standard fra `.env`); ved staging skal de passe til staging-kontoen. Unit og Integration Tests anvender isolerede, fiktive loginoplysninger:
 
 ```bash
 python -m pytest tests/e2e/ -v
@@ -779,14 +800,14 @@ Selve deployment-processen omfatter:
 - Download af verificeret Docker Image.
 - Identifikation af image-digest.
 - Backup og Migration 002 før opstart af alle fem services (opdateret workflow, endnu ikke verificeret på staging).
-- API Health Check og databasebaseret Smoke Test.
+- API Health Check og autentificeret databasebaseret Smoke Test i API-containeren (Step 15, afventer staging-verificering).
 - Registrering af det deployede image.
 
 Processen demonstrerer Continuous Delivery med manuel release-beslutning og automatiseret deployment. Deployment-miljøet er lokalt og ikke en ekstern cloud-server.
 
 ### Secrets Management
 
-Databaseadgangskoder opbevares i lokale miljøfiler med begrænsede filtilladelser. Miljøfilerne udelades fra Git og Docker Build Context.
+Database- og medarbejderadgangskoder opbevares i lokale miljøfiler med begrænsede filtilladelser. CI genererer midlertidige medarbejderoplysninger for hver afvikling. Staging kræver særskilte `REVIEW_USERNAME` og `REVIEW_PASSWORD` i `.env.staging` med filtilladelse 600 før deployment. Miljøfilerne udelades fra Git og Docker Build Context.
 
 GitHub Actions anvender midlertidige tokens med afgrænsede rettigheder til publicering og download af container-images.
 
@@ -794,7 +815,7 @@ Den separate macOS-bruger og det separate Docker-miljø reducerer risikoen for p
 
 ### Verificerede CI/CD-resultater (Step 13)
 
-Resultaterne nedenfor vedrører den tidligere version. Step 14-workflows er opdateret, men afventer GitHub-verificering og ny staging-deployment.
+Resultaterne nedenfor vedrører Step 13. Step 14 er verificeret i CI, mens Step 15 afventer CI og den afsluttende staging-deployment.
 
 | Kontrol | Resultat |
 |---|---|
@@ -811,6 +832,10 @@ Resultaterne nedenfor vedrører den tidligere version. Step 14-workflows er opda
 | Database Smoke Test | Bestået |
 
 Den første automatiserede deployment mislykkedes, fordi runneren ikke kunne etablere forbindelse til Docker Engine. Efter opstart af Docker Desktop og genregistrering af den midlertidige runner blev deployment gennemført uden ændringer i applikationskoden.
+
+### Verificerede CI-resultater (Step 14)
+
+Commit `0aad1467a09633f8310bc51d36499696839b4ddf`: 266 Unit og Integration Tests og 5 E2E-tests bestået, 93,81 % statement coverage, ingen rapporterede Bandit-fund efter B310-undtagelsen, ingen kendte sårbarheder fundet af pip-audit, Docker Build og GHCR-publicering bestået. [GitHub Actions Run #8](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48953280953). Den nye staging-version er endnu ikke verificeret.
 
 ### Dokumentation af gennemførte pipelines
 
@@ -853,11 +878,16 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 - [x] Containeriseret integrationstest
 - [x] Permanent datalagring efter genskabelse af containere
 - [x] Udvidet automatiseret testdækning
-- [x] 271 automatiserede Unit, Integration og End-to-End Tests (lokalt)
+- [x] 299 automatiserede Unit, Integration og End-to-End Tests (lokalt)
+- [x] Review-kø med statusfiltrering
+- [x] Grundlæggende HTTP Basic-adgangskontrol på syv endpoints
+- [x] 25 automatiserede sikkerhedstests og 3 statusfiltreringstests
 - [x] Udgående ACL, HTTP Adapter og to mock-systemer
 - [x] Integrationsstatus, retry og idempotency
-- [ ] CI og staging-deployment af Step 14 verificeret
-- [x] Coverage over 85 % (senest dokumenteret 93,78 %)
+- [x] CI og GHCR-publicering af Step 14 verificeret
+- [ ] CI og GHCR-publicering af Step 15 verificeret
+- [ ] Afsluttende staging-deployment og migration verificeret
+- [x] Coverage over 85 % (93,92 % lokalt i Step 15)
 - [x] DevSecOps med Bandit og pip-audit
 - [x] Continuous Integration med GitHub Actions
 - [x] Automatiseret Docker Build
@@ -872,10 +902,10 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 
 - Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Integration er demonstreret mod simulerede AX- og Product Tool-systemer. Virkelige systemintegrationer, sammenligning/sammenlægning og løbende synkronisering er ikke implementeret.
 - ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
-- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang simuleres gennem Swagger; der er endnu ingen særskilt brugergrænseflade, medarbejderautentifikation, registrering af medarbejderidentitet eller begrundelse. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering er et internt statusskift, der udløser integration til mock-systemerne; ekstern leveringsstatus registreres separat.
+- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang sker via den beskyttede review-kø i Swagger. Der er én fælles medarbejderkonto, men ingen særskilt brugergrænseflade, individuel medarbejdersporbarhed eller registrering af begrundelse. Offentlige indsendelser og lokale mock-API’er har ikke autentifikation; HTTPS, rate limiting og produktionsmæssig adgangskontrol er ikke implementeret. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering er et internt statusskift, der udløser integration til mock-systemerne; ekstern leveringsstatus registreres separat.
 - Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
 - `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiseret staging-migration og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
-- Den udvidede applikation er containeriseret og testet lokalt. Tidligere version er verificeret i GitHub Actions og automatisk staging; den udvidede version afventer denne verificering.
+- Den udvidede applikation er containeriseret og testet lokalt. Step 14 er verificeret i GitHub Actions; Step 15 afventer CI. Den tidligere Step 13-version er verificeret i automatisk staging; afsluttende staging-deployment afventer.
 - Deployment er ikke gennemført på en ekstern cloud-server.
 - Deployment udløses manuelt via Git-tags, hvorefter processen afvikles automatisk.
 - Den midlertidige Self-Hosted Runner kræver manuel registrering og en aktiv Docker Engine.
