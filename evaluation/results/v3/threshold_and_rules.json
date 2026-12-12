@@ -1,0 +1,194 @@
+{
+  "cost_fp": 1.0,
+  "cost_fn": 10.0,
+  "strategier": {
+    "A. Standardtærskel (baseline)": {
+      "kalibrering": {
+        "threshold": 0.0,
+        "k": null,
+        "TP": 84,
+        "FP": 13,
+        "FN": 16,
+        "TN": 387,
+        "precision": 0.866,
+        "recall": 0.84,
+        "f1": 0.853,
+        "cost": 173.0
+      },
+      "test3": {
+        "threshold": 0.0,
+        "k": null,
+        "TP": 41,
+        "FP": 15,
+        "FN": 9,
+        "TN": 185,
+        "precision": 0.732,
+        "recall": 0.82,
+        "f1": 0.774,
+        "cost": 105.0
+      }
+    },
+    "B. Omkostningsoptimal tærskel": {
+      "kalibrering": {
+        "threshold": -0.0269,
+        "k": null,
+        "TP": 95,
+        "FP": 35,
+        "FN": 5,
+        "TN": 365,
+        "precision": 0.731,
+        "recall": 0.95,
+        "f1": 0.826,
+        "cost": 85.0
+      },
+      "test3": {
+        "threshold": -0.0269,
+        "k": null,
+        "TP": 48,
+        "FP": 35,
+        "FN": 2,
+        "TN": 165,
+        "precision": 0.578,
+        "recall": 0.96,
+        "f1": 0.722,
+        "cost": 55.0
+      }
+    },
+    "C. Kun regler": {
+      "kalibrering": {
+        "threshold": null,
+        "k": 3.0,
+        "TP": 98,
+        "FP": 3,
+        "FN": 2,
+        "TN": 397,
+        "precision": 0.97,
+        "recall": 0.98,
+        "f1": 0.975,
+        "cost": 23.0
+      },
+      "test3": {
+        "threshold": null,
+        "k": 3.0,
+        "TP": 48,
+        "FP": 3,
+        "FN": 2,
+        "TN": 197,
+        "precision": 0.941,
+        "recall": 0.96,
+        "f1": 0.95,
+        "cost": 23.0
+      }
+    },
+    "D. Regler + standardtærskel": {
+      "kalibrering": {
+        "threshold": 0.0,
+        "k": 3.0,
+        "TP": 98,
+        "FP": 16,
+        "FN": 2,
+        "TN": 384,
+        "precision": 0.86,
+        "recall": 0.98,
+        "f1": 0.916,
+        "cost": 36.0
+      },
+      "test3": {
+        "threshold": 0.0,
+        "k": 3.0,
+        "TP": 49,
+        "FP": 17,
+        "FN": 1,
+        "TN": 183,
+        "precision": 0.742,
+        "recall": 0.98,
+        "f1": 0.845,
+        "cost": 27.0
+      }
+    },
+    "E. Regler + optimal tærskel": {
+      "kalibrering": {
+        "threshold": 0.0715,
+        "k": 3.0,
+        "TP": 98,
+        "FP": 3,
+        "FN": 2,
+        "TN": 397,
+        "precision": 0.97,
+        "recall": 0.98,
+        "f1": 0.975,
+        "cost": 23.0
+      },
+      "test3": {
+        "threshold": 0.0715,
+        "k": 3.0,
+        "TP": 48,
+        "FP": 3,
+        "FN": 2,
+        "TN": 197,
+        "precision": 0.941,
+        "recall": 0.96,
+        "f1": 0.95,
+        "cost": 23.0
+      }
+    }
+  },
+  "foelsomhed_tærskel": [
+    {
+      "ratio_fn_til_fp": 1,
+      "threshold": 0.0014,
+      "k": null,
+      "TP": 41,
+      "FP": 14,
+      "FN": 9,
+      "TN": 186,
+      "precision": 0.745,
+      "recall": 0.82,
+      "f1": 0.781,
+      "cost": 23.0,
+      "baseline_cost": 24.0
+    },
+    {
+      "ratio_fn_til_fp": 5,
+      "threshold": -0.0269,
+      "k": null,
+      "TP": 48,
+      "FP": 35,
+      "FN": 2,
+      "TN": 165,
+      "precision": 0.578,
+      "recall": 0.96,
+      "f1": 0.722,
+      "cost": 45.0,
+      "baseline_cost": 60.0
+    },
+    {
+      "ratio_fn_til_fp": 10,
+      "threshold": -0.0269,
+      "k": null,
+      "TP": 48,
+      "FP": 35,
+      "FN": 2,
+      "TN": 165,
+      "precision": 0.578,
+      "recall": 0.96,
+      "f1": 0.722,
+      "cost": 55.0,
+      "baseline_cost": 105.0
+    },
+    {
+      "ratio_fn_til_fp": 20,
+      "threshold": -0.0315,
+      "k": null,
+      "TP": 48,
+      "FP": 35,
+      "FN": 2,
+      "TN": 165,
+      "precision": 0.578,
+      "recall": 0.96,
+      "f1": 0.722,
+      "cost": 75.0,
+      "baseline_cost": 195.0
+    }
+  ]
+}

@@ -17,6 +17,10 @@ sammenlignes med det forventede.
 | `infrastructure/ml/train_derived_feature_models.py` | Træner fælles model og model pr. type på afledte features |
 | `infrastructure/ml/derived_feature_isolation_forest_adapter.py` | Adapter til modeller med afledte features |
 | `models/anomaly_derived_models.joblib` | De trænede modeller med afledte features |
+| `data/evaluation_product_data_v3.csv` | Nyt testsæt til endelig validering (250 indsendelser, seed 4002) |
+| `infrastructure/ml/range_rules.py` | Regelbaserede grænser pr. produkttype (gennemsnit ± k standardafvigelser) |
+| `evaluation/tune_threshold_and_rules.py` | Vælger tærskel og regelgrænse ud fra omkostninger og validerer på testsæt 3 |
+| `evaluation/results/v3/` | Resultater af tærskel- og regeljustering |
 | `infrastructure/ml/train_per_type_models.py` | Træner én Isolation Forest pr. produkttype |
 | `infrastructure/ml/per_type_isolation_forest_adapter.py` | Adapter, der vælger model ud fra `category` |
 | `models/anomaly_models_by_type.joblib` | De trænede modeller pr. produkttype |
@@ -72,6 +76,11 @@ python -m evaluation.evaluate_model                   # evaluerer på testsæt 1
 # Nyt, uafhængigt testsæt (seed 3001) og evaluering heraf
 python -m evaluation.generate_evaluation_data --seed 3001 --output data/evaluation_product_data_v2.csv
 python -m evaluation.evaluate_model --data data/evaluation_product_data_v2.csv --results-dir evaluation/results/v2
+
+# Tærskel- og regeljustering, valideret på testsæt 3 (seed 4002)
+python -m evaluation.generate_evaluation_data --seed 4002 --output data/evaluation_product_data_v3.csv
+python -m evaluation.tune_threshold_and_rules            # standard: FN koster 10 x FP
+python -m evaluation.tune_threshold_and_rules --cost-fn 20
 ```
 
 Evalueringen sammenligner fire modeller:
@@ -178,6 +187,84 @@ tærskelværdien (`contamination`) ud fra forretningens pris for falske
 positiver og negativer, eller regelbaserede grænser pr. produkttype oven på
 modellen.
 
+## Justering af tærskel og regelgrænser (testsæt 3)
+
+Anbefalingen fra den forrige konklusion var at justere tærskelværdien ud fra
+forretningens omkostninger eller lægge regelbaserede grænser oven på modellen.
+Begge dele er afprøvet.
+
+**Fremgangsmåde:** Tærskel og regelgrænse er valgt på testsæt 1 og 2
+(kalibrering, 500 rækker) og målt én gang på det nye testsæt 3 (seed 4002).
+Testsæt 3 er ikke brugt til valg af noget.
+
+**Omkostningsantagelse (projektspecifik, ikke Flying Tigers tal):**
+- Falsk positiv = manuel gennemgang af en korrekt indsendelse: omkostning 1.
+- Overset anomali = fejlbehæftet data sendes til AX og Product Tool og skal
+  rettes senere: omkostning 10.
+
+Omkostning = 1 x FP + 10 x FN. Forholdet kan ændres med `--cost-fp` og `--cost-fn`.
+
+**Regler:** For hver produkttype og attribut (vægt, højde, bredde, længde)
+beregnes grænserne som gennemsnit ± k standardafvigelser i træningsdata.
+Et produkt uden for grænserne markeres som anomali, uanset modellens vurdering.
+k vælges blandt 3, 4 og 5 på kalibreringssættet.
+
+| Strategi | Tærskel | k | FP | FN | Recall | Precision | F1 | Omkostning |
+|---|---|---|---|---|---|---|---|---|
+| A. Standardtærskel (baseline) | 0,000 | – | 15 | 9 | 0,82 | 0,73 | 0,77 | 105 |
+| B. Omkostningsoptimal tærskel | −0,027 | – | 35 | 2 | 0,96 | 0,58 | 0,72 | 55 |
+| C. Kun regler | – | 3 | 3 | 2 | 0,96 | 0,94 | 0,95 | **23** |
+| D. Regler + standardtærskel | 0,000 | 3 | 17 | 1 | 0,98 | 0,74 | 0,84 | 27 |
+| E. Regler + optimal tærskel | 0,071 | 3 | 3 | 2 | 0,96 | 0,94 | 0,95 | **23** |
+
+Følsomhed for tærsklen alene (strategi B) ved forskelligt forhold mellem
+omkostning for overset anomali og falsk positiv (testsæt 3):
+
+| FN : FP | Optimal tærskel | FP | FN | Omkostning | Baseline-omkostning |
+|---|---|---|---|---|---|
+| 1 : 1 | 0,001 | 14 | 9 | 23 | 24 |
+| 5 : 1 | −0,027 | 35 | 2 | 45 | 60 |
+| 10 : 1 | −0,027 | 35 | 2 | 55 | 105 |
+| 20 : 1 | −0,032 | 35 | 2 | 75 | 195 |
+
+**Observationer:**
+- **Tærskeljustering alene** (B) halverer omkostningen (105 til 55), men
+  kun ved at flagge langt flere korrekte indsendelser (35 mod 15 falske
+  positiver). Det er en afvejning, ikke en gratis forbedring, og det
+  kræver, at FN virkelig er ca. 10 gange dyrere end FP.
+- Ved 1 : 1 er den optimale tærskel næsten identisk med standardtærsklen
+  (0,001 mod 0). Modellens standardindstilling er altså rimelig, hvis de to
+  fejltyper er lige dyre.
+- **Regler** (C) giver lavest omkostning (23) og fanger alle vægtfejl.
+  De overser kun to ombyttede mål for krus. Højde 8 og længde 10 ligger
+  inden for kruset normale grænser, så kun modellen kan opdage dem.
+- Regler + tærskel (E) giver samme resultat som regler alene, fordi den
+  optimale tærskel på kalibreringssættet bliver så høj, at modellen næsten
+  ikke tilføjer noget. D (regler + standardtærskel) fanger ét ekstra tilfælde
+  (FN 1) på bekostning af 14 ekstra falske positiver.
+- k = 3 er kanten af det afprøvede interval (3, 4, 5). Et lavere k kunne
+  muligvis være bedre, men er ikke afprøvet.
+- Testsæt 3 er støjfuldt: baseline har 15 falske positiver (7,5 %) mod 7 og 6
+  på sæt 1 og 2. Absolutte tal bør derfor ikke sammenlignes på tværs af sæt.
+
+**Vigtigt forbehold, som afgør, hvordan resultatet må bruges:** Reglerne er
+skabt ud fra den samme antagelse som testdata: normale produkter varierer
+med 10 % standardafvigelse omkring kendte gennemsnit, og anomalierne er
+konstrueret som store afvigelser fra dem. Reglerne kender derfor i praksis
+den proces, der har skabt testdata, og resultatet (F1 0,95) er **et
+øvre estimat**. Det viser, at regelgrænser pr. type kan supplere modellen
+godt i princippet, men ikke hvor godt det virker på Flying Tigers faktiske
+data. Dér skal grænserne baseres på rigtige produktspecifikationer og
+valideres på rigtige, labelede data.
+
+**Anbefaling:**
+1. Brug regelgrænser pr. produkttype som første filter og modellen som
+   supplement til fejl, der ligger inden for normale grænser, fx ombyttede
+   mål.
+2. Fastsæt tærsklen ud fra forretningens faktiske omkostninger. Standardtærsklen
+   er fornuftig, hvis falske positiver og oversete anomalier er lige dyre.
+3. Valider på reelle data, før løsningen bruges.
+
 ## Begrænsninger
 
 - Testdata er syntetisk og skrevet af gruppen.
@@ -186,7 +273,7 @@ modellen.
 - Resultaterne gælder kun de committede modeller.
 - **Undgå at justere modellen ud fra et testsæt.** Gør man det, er sættet
   ikke længere uafhængigt, og resultatet bliver for optimistisk. Testsæt 1
-  og 2 er nu begge brugt til sammenligning. Generér et nyt sæt med en anden
+  og 2 er brugt til sammenligning og kalibrering, testsæt 3 kun til endelig måling. Generér et nyt sæt med en anden
   seed (`--seed`), før eventuelle justeringer valideres.
 - Med 40 normale indsendelser pr. type er små forskelle i falske positiver
   inden for tilfældig variation.
