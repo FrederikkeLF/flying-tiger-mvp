@@ -1,0 +1,31 @@
+{
+  "n": 250,
+  "n_expected_anomalies": 50,
+  "confusion_matrix": {
+    "TP": 42,
+    "FP": 7,
+    "FN": 8,
+    "TN": 193
+  },
+  "accuracy": 0.94,
+  "precision": 0.8571428571428571,
+  "recall": 0.84,
+  "f1": 0.8484848484848485,
+  "false_positive_rate": 0.035,
+  "roc_auc": 0.9742000000000001,
+  "pr_auc": 0.9245502877059188,
+  "recall_by_anomaly_type": {
+    "moderate_deviation": 1.0,
+    "swapped_dimensions": 0.8,
+    "unit_error_mm": 1.0,
+    "weight_too_high": 0.9,
+    "weight_too_low": 0.5
+  },
+  "false_positive_rate_by_product_type": {
+    "Candle": 0.025,
+    "Mug": 0.0,
+    "Notebook": 0.025,
+    "Plate": 0.0,
+    "Storage Box": 0.125
+  }
+}
