@@ -4,3 +4,15 @@ __pycache__/
 .env
 .DS_Store
 .pytest_cache/
+# Miljøvariabler og følsomme adgangsoplysninger
+.env
+.env.*
+!.env.example
+# Pytest og Code Coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+# Lokale databaser til simulerede destinationssystemer
+mock_data/
