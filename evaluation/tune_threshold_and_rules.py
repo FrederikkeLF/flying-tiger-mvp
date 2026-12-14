@@ -129,12 +129,16 @@ def main() -> None:
     ], ignore_index=True))
     test = score(pd.read_csv(DATA_DIR / "evaluation_product_data_v3.csv"))
 
-    # Strategier. Tærskel og k vælges på kalibreringssættet.
+    # Vælger tærskel og regelgrænse k, der giver lavest omkostning på
+    # kalibreringssættet. Testsæt 3 bruges ikke til valget.
+    #   t_only: kun tærskel, k_only: kun regler, t_both/k_both: begge dele
     cf, cn = args.cost_fp, args.cost_fn
     t_only, _ = choose(calibration, cf, cn, True, [None])
     _, k_only = choose(calibration, cf, cn, False, K_GRID)
     t_both, k_both = choose(calibration, cf, cn, True, K_GRID)
 
+    # De fem strategier, der sammenlignes. Hver er et par (tærskel, k):
+    # tærskel 0 er modellens standard, None betyder "ikke brugt".
     strategies = {
         "A. Standardtærskel (baseline)": (0.0, None),
         "B. Omkostningsoptimal tærskel": (t_only, None),
@@ -143,6 +147,8 @@ def main() -> None:
         "E. Regler + optimal tærskel": (t_both, k_both)
     }
 
+    # Måler hver strategi på både kalibreringssættet (hvor valget er truffet)
+    # og på testsæt 3 (den uafhængige validering)
     results = {}
     for name, (t, k) in strategies.items():
         results[name] = {
@@ -151,6 +157,8 @@ def main() -> None:
         }
 
     # Følsomhed: hvordan ændrer den optimale tærskel sig med omkostningsforholdet?
+    # Tærsklen vælges på kalibreringssættet for hvert forhold og måles
+    # derefter på testsæt 3. Baseline bruger altid standardtærsklen (0).
     sensitivity = []
     for ratio in [1, 5, 10, 20]:
         t, _ = choose(calibration, 1.0, ratio, True, [None])
@@ -159,6 +167,8 @@ def main() -> None:
         sensitivity.append({"ratio_fn_til_fp": ratio, **m,
                             "baseline_cost": base["cost"]})
 
+    # Gemmer resultater og de scorede testdata, så de kan versionsstyres
+    # og bruges i rapporten
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out = {"cost_fp": cf, "cost_fn": cn, "strategier": results,
            "foelsomhed_tærskel": sensitivity}
@@ -171,6 +181,7 @@ def main() -> None:
     print(f"Kalibrering: {len(calibration)} rækker, test 3: {len(test)} rækker\n")
     print(f"{'Strategi':<34}{'tærskel':>9}{'k':>5}{'FP':>5}{'FN':>5}"
           f"{'recall':>8}{'prec.':>7}{'F1':>6}{'omk.':>7}")
+    # Hovedtabel: resultat på testsæt 3 for hver strategi
     for name, r in results.items():
         m = r["test3"]
         t = "-" if m["threshold"] is None else f"{m['threshold']:.3f}"
@@ -179,6 +190,7 @@ def main() -> None:
               f"{m['recall']:>8.2f}{m['precision']:>7.2f}"
               f"{m['f1']:>6.2f}{m['cost']:>7.0f}")
 
+    # Viser også kalibreringssættet, så man kan se, om valget er overtilpasset
     print("\nKalibreringssæt (hvor valget er truffet):")
     for name, r in results.items():
         m = r["kalibrering"]

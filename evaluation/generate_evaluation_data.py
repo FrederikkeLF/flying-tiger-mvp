@@ -86,12 +86,15 @@ def generate_evaluation_data(seed: int = SEED) -> pd.DataFrame:
             )
             records.append((product_type, values, 1, anomaly_type))
 
-    # Blander rækkefølgen, så anomalier ikke ligger samlet
+    # Blander rækkefølgen, så anomalier ikke ligger samlet.
+    # Samme seed giver altid samme rækkefølge (reproducerbart).
     order = rng.permutation(len(records))
 
     rows = []
     for n, idx in enumerate(order, start=1):
         product_type, values, expected, anomaly_type = records[idx]
+
+        # Hver række får et løbenummer og facit i expected_anomaly
         rows.append({
             "submission_id": f"EVAL-{n:03d}",
             "sku": f"FT-EVAL-{n:03d}",

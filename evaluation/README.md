@@ -265,6 +265,31 @@ valideres på rigtige, labelede data.
    er fornuftig, hvis falske positiver og oversete anomalier er lige dyre.
 3. Valider på reelle data, før løsningen bruges.
 
+## Samlet konklusion: vi ændrer ikke main-koden
+
+Ud fra de tre testsæt konkluderer vi, at **den eksisterende model i main
+(én fælles Isolation Forest på de fire rå mål) ikke ændres**:
+
+| Variant | Resultat sammenlignet med den eksisterende model |
+|---|---|
+| Model pr. produkttype | Lavere F1 på begge testsæt, flere falske positiver |
+| Afledte features | Ingen stabil gevinst: F1 0,85 / 0,83 mod 0,85 / 0,86 |
+| Afledte features pr. type | Lavest F1 på begge testsæt |
+| Justeret tærskel | Færre oversete anomalier, men 35 mod 15 falske positiver. Kun relevant, hvis en overset anomali er langt dyrere end en falsk alarm. |
+
+Ingen modelvariant er påviseligt bedre end den eksisterende model, og den er
+samtidig den enkleste at forklare og vedligeholde. Den har høj ROC-AUC
+(0,97) på alle tre sæt, så den adskiller normale og afvigende produkter godt.
+
+Regelgrænser pr. produkttype gav den laveste omkostning, men vi indfører dem
+ikke endnu. Resultatet er et øvre estimat, fordi reglerne bygger på samme
+antagelser som de syntetiske testdata (se forbeholdet ovenfor). Det bør
+først vurderes igen, når grænserne kan baseres på Flying Tigers egne
+produktspecifikationer og valideres på rigtige, labelede data.
+
+Denne gren **tilføjer kun** evaluering, testdata, resultater og alternative
+modeller. Den ændrer ikke eksisterende kode i main.
+
 ## Begrænsninger
 
 - Testdata er syntetisk og skrevet af gruppen.

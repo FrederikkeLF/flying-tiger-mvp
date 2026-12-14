@@ -131,7 +131,8 @@ def main() -> None:
     dataset = pd.read_csv(args.data)
     args.results_dir.mkdir(parents=True, exist_ok=True)
 
-    # Evaluerer alle modeller på det samme testsæt
+    # Evaluerer alle modeller på det samme testsæt, så sammenligningen er fair.
+    # Hver model får de samme rækker og bedømmes mod det samme facit.
     all_metrics = {
         name: evaluate(name, adapter, dataset, args.results_dir)
         for name, adapter in model_candidates().items()
@@ -140,6 +141,7 @@ def main() -> None:
         json.dumps(all_metrics, indent=2), encoding="utf-8"
     )
 
+    # Opbygger tabeloverskrift med ét navn pr. model
     names = list(all_metrics)
     header = "".join(f"{n:>18}" for n in names)
 
@@ -148,10 +150,12 @@ def main() -> None:
     print(f"Datasæt: {args.data.name}, indsendelser: {len(dataset)} "
           f"(forventede anomalier: {int(dataset['expected_anomaly'].sum())})\n")
     print(f"{'Metrik':<22}{header}")
+    # Én række pr. nøgletal, én kolonne pr. model
     for key in ["accuracy", "precision", "recall", "f1",
                 "false_positive_rate", "roc_auc", "pr_auc"]:
         print(f"{key:<22}" + "".join(
             f"{all_metrics[n][key]:>18.3f}" for n in names))
+    # Confusion matrix: antal rigtige og forkerte afgørelser
     for label in ["TP", "FP", "FN", "TN"]:
         print(f"{label:<22}" + "".join(
             f"{all_metrics[n]['confusion_matrix'][label]:>18}" for n in names))
