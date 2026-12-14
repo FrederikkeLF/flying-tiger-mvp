@@ -1,0 +1,194 @@
+# Simuleret AX-destinationssystem til Flying Tiger MVP
+
+import json
+import os
+import sqlite3
+
+from contextlib import closing
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+
+# Konfiguration af lokal database
+DB_PATH = Path(
+    os.getenv("AX_DB_PATH", "mock_data/ax.db")
+)
+
+
+# Selvstændig API-applikation
+app = FastAPI(
+    title="Flying Tiger - AX Mock API",
+    description="Simuleret AX-destinationssystem",
+    version="1.0.0"
+)
+
+
+# AX's eksterne datakontrakt
+class AXProduct(BaseModel):
+
+    model_config = ConfigDict(
+        extra="forbid",
+        allow_inf_nan=False
+    )
+
+    ItemId: str = Field(min_length=1)
+    ItemName: str = Field(min_length=1)
+    VendorId: str = Field(min_length=1)
+    ItemGroup: str = Field(min_length=1)
+    Material: str = Field(min_length=1)
+
+    # Vægt i kilogram og dimensioner i centimeter
+    NetWeight: float = Field(gt=0)
+    Height: float = Field(gt=0)
+    Width: float = Field(gt=0)
+    Length: float = Field(gt=0)
+
+
+# Opretter database og tabel ved behov
+def get_connection():
+
+    DB_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=10
+    )
+
+    connection.row_factory = sqlite3.Row
+
+    with connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS products (
+                submission_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                registered_at TEXT NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+
+    return connection
+
+
+# Kontrollerer API og databaseadgang
+@app.get("/health")
+def health():
+
+    with closing(get_connection()) as connection:
+        connection.execute("SELECT 1").fetchone()
+
+    return {
+        "status": "healthy",
+        "system": "AX"
+    }
+
+
+# Henter alle registrerede produktindsendelser
+@app.get("/products")
+def get_products():
+
+    with closing(get_connection()) as connection:
+
+        rows = connection.execute(
+            """
+            SELECT *
+            FROM products
+            ORDER BY registered_at DESC
+            """
+        ).fetchall()
+
+    return [
+        {
+            "submission_id": row["submission_id"],
+            "product_data": json.loads(row["payload"]),
+            "registered_at": row["registered_at"]
+        }
+        for row in rows
+    ]
+
+
+# Henter en bestemt produktindsendelse
+@app.get("/products/{submission_id}")
+def get_product(submission_id: UUID):
+
+    with closing(get_connection()) as connection:
+
+        row = connection.execute(
+            """
+            SELECT *
+            FROM products
+            WHERE submission_id = ?
+            """,
+            (str(submission_id),)
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Product submission not found"
+        )
+
+    return {
+        "submission_id": row["submission_id"],
+        "product_data": json.loads(row["payload"]),
+        "registered_at": row["registered_at"]
+    }
+
+
+# Registrerer produktdata idempotent
+@app.put("/products/{submission_id}")
+def register_product(
+    submission_id: UUID,
+    product: AXProduct
+):
+
+    payload = json.dumps(
+        product.model_dump(),
+        sort_keys=True
+    )
+
+    with closing(get_connection()) as connection:
+
+        with connection:
+
+            # Samme Submission ID må ikke skabe dubletter
+            connection.execute(
+                """
+                INSERT INTO products (
+                    submission_id,
+                    payload
+                )
+                VALUES (?, ?)
+                ON CONFLICT(submission_id) DO NOTHING
+                """,
+                (str(submission_id), payload)
+            )
+
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM products
+                WHERE submission_id = ?
+                """,
+                (str(submission_id),)
+            ).fetchone()
+
+            # Samme ID må ikke anvendes til andre produktdata
+            if row["payload"] != payload:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Submission ID already registered with different data"
+                )
+
+    return {
+        "submission_id": str(submission_id),
+        "system": "AX",
+        "status": "succeeded"
+    }

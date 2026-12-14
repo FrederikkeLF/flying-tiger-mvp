@@ -1,0 +1,44 @@
+# Miljøvariabler og hemmeligheder
+.env
+.env.*
+!.env.example
+
+# Git og versionshistorik
+.git
+.gitignore
+
+# Lokalt Python-miljø
+.venv/
+venv/
+
+# Python-cache
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Udviklingsmiljø
+.vscode/
+.idea/
+
+# Operativsystem
+.DS_Store
+**/.DS_Store
+
+# Logs og database-backups
+*.log
+*.sql.gz
+*.dump
+backups/
+
+# Dokumentation
+README.md
+docs/
+
+# Lokale testresultater
+.coverage
+htmlcov/
+
+mock_data/
