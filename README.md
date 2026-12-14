@@ -72,6 +72,7 @@ flying-tiger-mvp/
 │       └── 002_product_integrations.sql
 ├── data/
 ├── models/
+├── evaluation/                # Syntetisk ML-evaluering og resultater
 ├── tests/
 │   ├── unit/
 │   ├── integration/
@@ -102,9 +103,18 @@ flying-tiger-mvp/
 
 Hele applikationen er containeriseret og består af fem services: FastAPI, Event Worker, MySQL, AX Mock API og Product Tool Mock API.
 
-Klon repositoryet, og anvend `feature/review-access-control`, indtil ændringerne er merget til main.
+Klon repositoryet, og anvend den samlede løsning på `main`:
 
-Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder.
+```bash
+git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
+cd flying-tiger-mvp
+git switch main
+git pull --ff-only
+```
+
+Hvis repositoryet allerede er klonet, anvendes kun de sidste to kommandoer fra projektets rod.
+
+Kopiér `.env.example` til `.env`, og konfigurér de nødvendige miljøvariabler og adgangskoder som beskrevet under punkt 4 nedenfor. Genbrug ikke andre gruppemedlemmers adgangskoder.
 
 Start Docker Desktop, og kør følgende fra projektets rodmappe:
 
@@ -145,13 +155,7 @@ git clone https://github.com/FrederikkeLF/flying-tiger-mvp.git
 cd flying-tiger-mvp
 ```
 
-Mens Pull Requests afventer merge, skal den relevante feature branch anvendes for at få den nyeste implementering. For den aktuelle integrationsversion:
-
-```bash
-git switch feature/review-access-control
-```
-
-Når ændringerne er merget, kan den samlede løsning anvendes fra `main`.
+Anvend `main` til den samlede MVP. Ved en eksisterende installation: `git switch main` og `git pull --ff-only`.
 
 ### 2. Opret virtuelt Python-miljø
 
@@ -373,6 +377,30 @@ Fejlfrie indsendelser uden identificerede anomalier godkendes automatisk. Identi
 Modellen blev afprøvet på seks konstruerede testobservationer, hvoraf fem blev klassificeret som forventet. Én forventet anomali blev ikke identificeret (False Negative). Syv manuelle integrationstests af API-funktionaliteten blev efterfølgende gennemført med succes.
 
 De seks observationer er ikke et repræsentativt testdatasæt. Resultaterne kan derfor ikke anvendes som et generelt mål for modellens præcision eller overføres direkte til Flying Tigers faktiske produktdata. Modellen tager ikke produktkategori med som inputvariabel.
+
+Den afsluttende evaluering anvender et separat syntetisk datasæt med 250 observationer (200 normale og 50 anomalier, seed 2025 mod træningens seed 42). Den committede model blev evalueret uden genoptræning. Resultaterne blev reproduceret 14. december 2026.
+
+| Metrik | Resultat |
+|---|---:|
+| Accuracy | 94 % |
+| Precision | 85,7 % |
+| Recall | 84 % |
+| F1 | 84,8 % |
+| False Positive Rate | 3,5 % |
+| ROC-AUC | 0,974 |
+| True Positives / False Positives | 42 / 7 |
+| False Negatives / True Negatives | 8 / 193 |
+
+Recall for for lav vægt var 50 %, og falsk-positiv-raten for Storage Box var 12,5 %. Evalueringen anvender samme produktprofiler som træningen og dokumenterer ikke generalisering til virkelige produktdata. Modellen tager ikke produkttype med som feature.
+
+Reproduktion (se [evaluation/README.md](evaluation/README.md) for præcise pakkeversioner):
+
+```bash
+python -m evaluation.generate_evaluation_data
+python -m evaluation.evaluate_model
+```
+
+Resultaterne findes i [metrics.json](evaluation/results/metrics.json) og [predictions.csv](evaluation/results/predictions.csv).
 
 ## MySQL og permanent datalagring
 
@@ -665,7 +693,7 @@ Projektet anvender GitHub Actions til automatiseret kvalitetssikring, sikkerheds
 | End-to-End Tests | 5 |
 | Samlet | 299 |
 
-Step 15: 294 Unit og Integration Tests samt 5 E2E-tests er bestået lokalt. Statement coverage er 93,92 % (minimum 85 %). De 28 nye tests omfatter 25 sikkerhedstests og 3 tests af statusfiltrering. En eksisterende Starlette-deprecation-advarsel afventer afklaring. Coverage omfatter ikke kodeafvikling i separate E2E-containere. Step 15 afventer CI-verificering. Step 14: 271/271 tests og 93,81 % coverage verificeret på GitHub. Step 13: 167 tests og 92,47 % coverage verificeret på GitHub.
+Den afsluttende CI på main (14. december 2026) bestod 294 Unit og Integration Tests samt 5 E2E-tests, i alt 299. Statement coverage er 93,92 % (minimum 85 %). De 28 tests tilføjet i Step 15 omfatter 25 sikkerhedstests og 3 tests af statusfiltrering. En testadvarsel blev registreret; den forhindrede ikke bestået CI. Coverage omfatter ikke kodeafvikling i separate E2E-containere. Tidligere resultater: Step 14 havde 271 beståede tests og 93,81 % coverage; Step 13 havde 167 beståede tests og 92,47 % coverage.
 
 ### Lokal afvikling af automatiserede tests
 
@@ -799,8 +827,8 @@ Selve deployment-processen omfatter:
 - Autentifikation til GHCR med GitHub Actions-token.
 - Download af verificeret Docker Image.
 - Identifikation af image-digest.
-- Backup og Migration 002 før opstart af alle fem services (opdateret workflow, endnu ikke verificeret på staging).
-- API Health Check og autentificeret databasebaseret Smoke Test i API-containeren (Step 15, afventer staging-verificering).
+- Backup og Migration 002 før opstart af alle fem services (verificeret i afsluttende CD).
+- API Health Check, autentificeret databasebaseret Smoke Test i API-containeren og kontrol af workerens forbindelse til begge destinationer.
 - Registrering af det deployede image.
 
 Processen demonstrerer Continuous Delivery med manuel release-beslutning og automatiseret deployment. Deployment-miljøet er lokalt og ikke en ekstern cloud-server.
@@ -815,7 +843,7 @@ Den separate macOS-bruger og det separate Docker-miljø reducerer risikoen for p
 
 ### Verificerede CI/CD-resultater (Step 13)
 
-Resultaterne nedenfor vedrører Step 13. Step 14 er verificeret i CI, mens Step 15 afventer CI og den afsluttende staging-deployment.
+Resultaterne nedenfor vedrører den historiske Step 13-version. Endelige resultater fremgår længere nede.
 
 | Kontrol | Resultat |
 |---|---|
@@ -835,9 +863,38 @@ Den første automatiserede deployment mislykkedes, fordi runneren ikke kunne eta
 
 ### Verificerede CI-resultater (Step 14)
 
-Commit `0aad1467a09633f8310bc51d36499696839b4ddf`: 266 Unit og Integration Tests og 5 E2E-tests bestået, 93,81 % statement coverage, ingen rapporterede Bandit-fund efter B310-undtagelsen, ingen kendte sårbarheder fundet af pip-audit, Docker Build og GHCR-publicering bestået. [GitHub Actions Run #8](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48953280953). Den nye staging-version er endnu ikke verificeret.
+Commit `0aad1467a09633f8310bc51d36499696839b4ddf`: 266 Unit og Integration Tests og 5 E2E-tests bestået, 93,81 % statement coverage, ingen rapporterede Bandit-fund efter B310-undtagelsen, ingen kendte sårbarheder fundet af pip-audit, Docker Build og GHCR-publicering bestået. [GitHub Actions Run #8](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48953280953). Dette er et historisk resultat; den afsluttende version er verificeret nedenfor.
+
+### Afsluttende CI/CD-verificering (14. december 2026)
+
+Applikationscommit: `e50c4daa15233506666467c9e6f8be52653b5a4a`. Release-tag: `deploy-staging-v2`.
+
+| Kontrol | Resultat |
+|---|---|
+| Unit og Integration Tests | 294/294 bestået |
+| E2E i CI | 5/5 bestået |
+| Statement Coverage | 93,92 % |
+| Bandit / pip-audit | Ingen rapporterede fund / kendte sårbarheder |
+| Docker Build, non-root og fravær af .env | Bestået |
+| GHCR-publicering | Bestået |
+| Manuel staging på port 8002, inkl. E2E | 5/5 E2E bestået |
+| Automatisk staging på port 8003 | Bestået ved andet forsøg |
+| Backup, migration 002 og smoke tests | Bestået |
+
+Verificeret image: `ghcr.io/frederikkelf/flying-tiger-mvp@sha256:4756ff32cacdaa7371f0cac1b355784af44cc589d2452a96e68d9444d1129b38`.
+
+Første CD-forsøg stoppede inden backup og migration, fordi Docker Engine ikke var tilgængelig. Efter opstart af Docker og genregistrering af runneren lykkedes deployment uden ændring af applikationskode.
+
+### Backup, recovery og manuel rollback
+
+En staging-backup fra før migration 002 blev gendannet i en separat testdatabase. Tre tabeller kunne læses: 4 produktindsendelser, 2 valideringsfejl og 21 domæneevents. Den eksisterende staging-database blev ikke overskrevet. Testen omfatter den centrale MySQL-database, ikke en samlet gendannelse af mock-systemernes SQLite-data.
+
+Et tidligere GHCR-image (commit `3e4b9d2`) blev startet med sin versionsspecifikke Compose-konfiguration og et nyt datavolumen i det isolerede projekt `ft-rollback-test` på port 8006. Alle tre services startede, og API-health check returnerede healthy. Dette demonstrerer genstart af en tidligere version, ikke fuld tilbageførsel af et aktivt staging-miljø eller skema. Automatisk rollback er ikke implementeret.
 
 ### Dokumentation af gennemførte pipelines
+
+- [Endelig CI på main](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/49342724577)
+- [Endelig automatiseret staging-deployment](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/49352587039)
 
 - [Continuous Integration med Docker Build og End-to-End Tests](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48853956841)
 - [Continuous Integration med GHCR-publicering](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48856256033)
@@ -845,6 +902,12 @@ Commit `0aad1467a09633f8310bc51d36499696839b4ddf`: 266 Unit og Integration Tests
 - [Automatiseret staging-deployment](https://github.com/FrederikkeLF/flying-tiger-mvp/actions/runs/48865360115)
 
 De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrolleret MVP-miljø og dokumenterer ikke produktionsparathed.
+
+## Analytics og Power BI
+
+Den analytiske leverance er adskilt fra den operationelle MVP. Som beskrevet i rapportens kapitel 6 eksporteres syntetiske MVP-data til CSV, transformeres med Power Query og modelleres i et Star Schema med separate faktatabeller for produktindsendelser, valideringsfejl og integrationer. Fælles dimensioner for leverandør, kategori og status understøtter filtrering uden at sammenblande tabellernes forskellige granularitet.
+
+Dashboardet understøtter analyse af datakvalitet, manuel behandling, behandlingstid og integrationsresultater. Tekniske testevents filtreres i det analytiske datasæt. Sammenligning med AS-IS bygger på kontrollerede scenarier og antagelser, ikke observerede besparelser i virksomheden. Power BI er en selvstændig leverance; der er ikke implementeret automatisk ETL eller realtidsopdatering. Se rapportens kapitel 6 for datagrundlag, KPI-definitioner, Star Schema og dashboard. Dashboardfilens placering og reproducerbarhed er ikke verificeret i denne README-opdatering.
 
 ## Implementeringsstatus
 
@@ -872,22 +935,25 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 - [x] Event-Driven Integration og automatisk orkestrering
 - [x] Database-migration, Event Repository og separat Event Worker
 - [x] Test af genstart, sekventiel idempotency, retry og dead letter
-- [ ] Power BI og analytisk datamodel
+- [x] Power BI og analytisk datamodel dokumenteret i rapportens kapitel 6 (selvstændig leverance; dashboardfil ikke verificeret her)
 - [x] Containerisering af hele applikationen
 - [x] Docker Networking og miljøvariabler
 - [x] Containeriseret integrationstest
 - [x] Permanent datalagring efter genskabelse af containere
 - [x] Udvidet automatiseret testdækning
-- [x] 299 automatiserede Unit, Integration og End-to-End Tests (lokalt)
+- [x] 299 automatiserede Unit, Integration og End-to-End Tests (lokalt og i CI)
 - [x] Review-kø med statusfiltrering
 - [x] Grundlæggende HTTP Basic-adgangskontrol på syv endpoints
 - [x] 25 automatiserede sikkerhedstests og 3 statusfiltreringstests
 - [x] Udgående ACL, HTTP Adapter og to mock-systemer
 - [x] Integrationsstatus, retry og idempotency
 - [x] CI og GHCR-publicering af Step 14 verificeret
-- [ ] CI og GHCR-publicering af Step 15 verificeret
-- [ ] Afsluttende staging-deployment og migration verificeret
-- [x] Coverage over 85 % (93,92 % lokalt i Step 15)
+- [x] Endelig CI og GHCR-publicering verificeret
+- [x] Afsluttende staging-deployment og migration verificeret
+- [x] Separat gendannelsestest og isoleret genstart af tidligere image
+- [x] Reproduceret ML-evaluering på 250 syntetiske observationer
+- [ ] Installation på anden computer: afventer dokumenteret resultat
+- [x] Coverage over 85 % (93,92 % i afsluttende CI)
 - [x] DevSecOps med Bandit og pip-audit
 - [x] Continuous Integration med GitHub Actions
 - [x] Automatiseret Docker Build
@@ -904,17 +970,17 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 - ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
 - Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang sker via den beskyttede review-kø i Swagger. Der er én fælles medarbejderkonto, men ingen særskilt brugergrænseflade, individuel medarbejdersporbarhed eller registrering af begrundelse. Offentlige indsendelser og lokale mock-API’er har ikke autentifikation; HTTPS, rate limiting og produktionsmæssig adgangskontrol er ikke implementeret. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering er et internt statusskift, der udløser integration til mock-systemerne; ekstern leveringsstatus registreres separat.
 - Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
-- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse, produktionsmæssig adgangskontrol, automatiseret staging-migration og gendannelse fra backup er ikke verificeret som del af den nuværende MVP.
-- Den udvidede applikation er containeriseret og testet lokalt. Step 14 er verificeret i GitHub Actions; Step 15 afventer CI. Den tidligere Step 13-version er verificeret i automatisk staging; afsluttende staging-deployment afventer.
+- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse og produktionsmæssig adgangskontrol er ikke verificeret som del af den nuværende MVP.
+- Den endelige applikation er verificeret lokalt, i CI og ved manuel og automatiseret staging-deployment. Installation på en anden computer afventer dokumentation.
 - Deployment er ikke gennemført på en ekstern cloud-server.
 - Deployment udløses manuelt via Git-tags, hvorefter processen afvikles automatisk.
 - Den midlertidige Self-Hosted Runner kræver manuel registrering og en aktiv Docker Engine.
 - Den separate macOS-bruger reducerer sikkerhedsrisikoen, men udgør ikke fuldstændig sikkerhedsisolering.
-- Datalagring er verificeret ved genskabelse af containere med bevaret datavolumen, men ikke ved tab af datavolumen.
+- Datalagring er verificeret ved genskabelse af containere med bevaret datavolumen. Gendannelse af en central MySQL-backup er afprøvet separat; fuld disaster recovery af alle datavolumes er ikke verificeret.
 - API-health check verificerer tilgængelighed. Databaseadgang verificeres separat gennem Smoke Tests. Worker har ikke selvstændig health check.
 - Automatiseret rollback, scanning af Docker Images på OS-niveau og centraliseret produktionsmonitorering er ikke implementeret.
-- Sikkerhedsscanningerne har ikke identificeret kendte sårbarheder, men udgør ikke en fuldstændig sikkerhedsrevision. Tidligere eksponerede udviklingsadgangskoder skal udskiftes.
-- Power BI og den analytiske datamodel håndteres separat af Doha og er endnu ikke verificeret som del af den samlede løsning.
+- Sikkerhedsscanningerne har ikke identificeret kendte sårbarheder, men udgør ikke en fuldstændig sikkerhedsrevision. Database- og medarbejderadgangskoder i det lokale udviklingsmiljø og den manuelle staging-installation er roteret. Dette er ikke en fuldstændig revision af Git-historik eller øvrige credentials.
+- Power BI anvender et separat analytisk datasæt og manuel dataekstraktion. Dashboardets installation og reproduktion er ikke verificeret gennem backendens CI/CD.
 
 ## Gruppemedlemmer
 
@@ -926,6 +992,6 @@ De gennemførte pipelines demonstrerer teknisk gennemførlighed i et kontrollere
 
 ## Anvendelse af AI
 
-Generativ AI, herunder ChatGPT, anvendes som støtteværktøj til kodeudvikling, fejlfinding, faglig sparring og dokumentation. Gruppen har ansvar for at gennemgå, forstå, teste og kvalitetssikre den genererede kode og de faglige beslutninger.
+Generativ AI, herunder ChatGPT, er anvendt som støtteværktøj til kodeudvikling, fejlfinding, faglig sparring, testplanlægning og dokumentation, herunder opdatering af README. AI-forslag er ikke i sig selv dokumentation for korrekthed. Gruppens medlemmer har ansvar for at gennemgå, forstå, teste og kvalitetssikre kode og faglige beslutninger. Konkrete test- og deploymentresultater er dokumenteret i GitHub Actions og lokale testresultater. Rapportens AI-deklaration supplerer denne beskrivelse.
 
 Dette afsnit opdateres løbende i overensstemmelse med projektets faktiske anvendelse af AI.
