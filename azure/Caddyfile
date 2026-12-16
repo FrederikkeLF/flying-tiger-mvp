@@ -1,0 +1,21 @@
+{$SITE_ADDRESS} {
+	# Medarbejdersiden (statisk HTML), som kalder det samme API
+	redir /medarbejder /medarbejder/
+	handle_path /medarbejder/* {
+		root * /srv/ui
+		file_server
+	}
+
+	# Kald fra medarbejdersiden: fjern browserens indbyggede login-popup
+	@fromui header X-From-UI 1
+	handle @fromui {
+		reverse_proxy api:8001 {
+			header_down -WWW-Authenticate
+		}
+	}
+
+	# Alt andet (Swagger, /health, /submissions ...) går direkte til API'et
+	handle {
+		reverse_proxy api:8001
+	}
+}

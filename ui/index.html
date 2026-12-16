@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Produktdata – review</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #c8102e; --ok: #1f7a4d; --ok-bg: #e7f4ec; --warn: #9a5b00; --warn-bg: #fdf1dc;
+    --bad: #b3261e; --bad-bg: #fbe9e7; --info-bg: #eef1f6; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 10px; }
+  header .spacer { flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); padding: 7px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: #bdbdb6; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.approve { background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.reject { color: var(--bad); border-color: #e4b4ae; }
+  button.link { border: none; background: none; color: var(--muted); padding: 4px 6px; }
+  input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; width: 100%; background: #fff; }
+  label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; }
+
+  .login { max-width: 380px; margin: 10vh auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; }
+  .login h2 { margin: 0 0 6px; font-size: 20px; }
+  .login p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+  .login .field { margin-bottom: 14px; }
+  .err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 8px; }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tabs button { border-radius: 99px; }
+  .tabs button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .tabs .count { display: inline-block; min-width: 20px; margin-left: 6px; font-size: 12px; padding: 0 6px; border-radius: 99px; background: rgba(0,0,0,.08); }
+  .tabs button.active .count { background: rgba(255,255,255,.2); }
+
+  .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+  .toolbar .spacer { flex: 1; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 14px; }
+  .card-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .card-head h3 { margin: 0; font-size: 17px; }
+  .sku { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: var(--muted); }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; font-weight: 600; }
+  .s-pending_review { background: var(--warn-bg); color: var(--warn); }
+  .s-approved, .s-published { background: var(--ok-bg); color: var(--ok); }
+  .s-rejected { background: var(--bad-bg); color: var(--bad); }
+  .s-received, .s-validating { background: var(--info-bg); color: #36506e; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 18px; margin: 14px 0; }
+  .grid div span { display: block; font-size: 12px; color: var(--muted); }
+  .reason { border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+  .reason.bad { background: var(--bad-bg); color: #5c1510; }
+  .reason.warn { background: var(--warn-bg); color: #4d3000; }
+  .reason ul { margin: 4px 0 0; padding-left: 18px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .actions .hint { font-size: 12px; color: var(--muted); }
+  .meta { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .empty { text-align: center; color: var(--muted); padding: 48px 0; }
+
+  .edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 14px 0; padding: 14px; background: #fafaf8; border: 1px dashed var(--line); border-radius: 8px; }
+  .edit .full { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Produktdata – review</h1>
+  <span class="tag">Flying Tiger MVP · testversion med syntetiske data</span>
+  <span class="spacer"></span>
+  <span id="who" class="tag hidden"></span>
+  <button id="logout" class="link hidden">Log ud</button>
+</header>
+
+<main>
+  <section id="login-view" class="login">
+    <h2>Log ind</h2>
+    <p>For medarbejdere, der gennemgår produktdata, som kvalitetskontrollen har sat til side.</p>
+    <form id="login-form">
+      <div class="field"><label for="u">Brugernavn</label><input id="u" autocomplete="username" required></div>
+      <div class="field"><label for="p">Adgangskode</label><input id="p" type="password" autocomplete="current-password" required></div>
+      <button class="primary" type="submit">Log ind</button>
+      <div id="login-err" class="err"></div>
+    </form>
+  </section>
+
+  <section id="app-view" class="hidden">
+    <div class="tabs" id="tabs"></div>
+    <div class="toolbar">
+      <span id="updated"></span><span class="spacer"></span>
+      <button id="refresh">Opdater</button>
+    </div>
+    <div id="list"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+// Siden bruger kun det eksisterende API (samme adresse som Swagger).
+// Login holdes kun i hukommelsen og forsvinder, når fanen lukkes.
+const API = "";
+let auth = null, user = "", all = [], tab = "pending_review", editing = null, timer = null;
+
+const STATUS = {
+  pending_review: "Til review", received: "Modtaget", validating: "Under kontrol",
+  approved: "Godkendt", published: "Publiceret", rejected: "Afvist"
+};
+const TABS = [
+  ["pending_review", "Til review"], ["processing", "Under behandling"],
+  ["approved", "Godkendt / publiceret"], ["rejected", "Afvist"], ["all", "Alle"]
+];
+const FIELDS = [
+  ["sku", "SKU", "text"], ["product_name", "Produktnavn", "text"], ["supplier_id", "Leverandør", "text"],
+  ["category", "Kategori", "text"], ["material", "Materiale", "text"], ["weight_g", "Vægt (g)", "number"],
+  ["height_cm", "Højde (cm)", "number"], ["width_cm", "Bredde (cm)", "number"], ["length_cm", "Længde (cm)", "number"]
+];
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const show = v => (v === null || v === undefined || v === "") ? "—" : esc(v);
+const fmtTime = t => new Date(t).toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" });
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", "Authorization": "Basic " + auth, "X-From-UI": "1", ...(opts.headers || {}) }
+  });
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* tomt svar */ }
+  if (!res.ok) {
+    const detail = body && body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : res.statusText;
+    const err = new Error(detail); err.status = res.status; throw err;
+  }
+  return body;
+}
+
+// ---------- Login ----------
+$("login-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("login-err").textContent = "";
+  user = $("u").value.trim();
+  auth = btoa(unescape(encodeURIComponent(user + ":" + $("p").value)));
+  try {
+    await api("/submissions?status=pending_review");
+    $("p").value = "";
+    $("login-view").classList.add("hidden");
+    $("app-view").classList.remove("hidden");
+    $("who").textContent = user; $("who").classList.remove("hidden"); $("logout").classList.remove("hidden");
+    await load();
+    timer = setInterval(() => { if (!editing) load(); }, 15000);
+  } catch (err) {
+    auth = null;
+    $("login-err").textContent = err.status === 401 ? "Forkert brugernavn eller adgangskode." : "Kunne ikke logge ind: " + err.message;
+  }
+});
+$("logout").addEventListener("click", () => {
+  auth = null; all = []; editing = null; clearInterval(timer);
+  $("app-view").classList.add("hidden"); $("login-view").classList.remove("hidden");
+  $("who").classList.add("hidden"); $("logout").classList.add("hidden");
+});
+$("refresh").addEventListener("click", () => load());
+
+// ---------- Data ----------
+async function load() {
+  try {
+    all = await api("/submissions");
+    all.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+    $("updated").textContent = "Opdateret " + new Date().toLocaleTimeString("da-DK", { timeStyle: "short" });
+    render();
+  } catch (err) {
+    if (err.status === 401) { $("logout").click(); $("login-err").textContent = "Du er blevet logget ud."; return; }
+    toast("Kunne ikke hente data: " + err.message);
+  }
+}
+
+function inTab(s, t) {
+  if (t === "all") return true;
+  if (t === "processing") return s.status === "received" || s.status === "validating";
+  if (t === "approved") return s.status === "approved" || s.status === "published";
+  return s.status === t;
+}
+
+function render() {
+  $("tabs").innerHTML = TABS.map(([k, l]) =>
+    `<button data-tab="${k}" class="${k === tab ? "active" : ""}">${l}<span class="count">${all.filter(s => inTab(s, k)).length}</span></button>`
+  ).join("");
+  const items = all.filter(s => inTab(s, tab));
+  if (!items.length) {
+    $("list").innerHTML = `<div class="empty">${tab === "pending_review" ? "Ingen produkter venter på review lige nu." : "Ingen produkter her."}</div>`;
+    return;
+  }
+  $("list").innerHTML = items.map(card).join("");
+}
+
+function card(s) {
+  const d = s.product_data || {};
+  const errs = s.validation_errors || [];
+  const pending = s.status === "pending_review";
+  const isEditing = editing === s.submission_id;
+  let reason = "";
+  if (errs.length) {
+    reason = `<div class="reason bad"><strong>Valideringsfejl – skal rettes eller afvises:</strong><ul>${errs.map(e => `<li>${esc(e)}</li>`).join("")}</ul></div>`;
+  } else if (pending && s.anomaly_score !== null) {
+    reason = `<div class="reason warn"><strong>Usædvanlige værdier.</strong> AI-kontrollen fandt, at produktet afviger fra lignende produkter (anomaly score ${Number(s.anomaly_score).toFixed(3)}). Tjek vægt og mål.</div>`;
+  }
+  const dims = [d.height_cm, d.width_cm, d.length_cm].some(v => v != null)
+    ? `${show(d.height_cm)} × ${show(d.width_cm)} × ${show(d.length_cm)}` : "—";
+  const actions = pending ? `
+    <div class="actions">
+      <button class="approve" data-act="approve" data-id="${esc(s.submission_id)}" ${errs.length ? "disabled" : ""}>Godkend</button>
+      <button class="reject" data-act="reject" data-id="${esc(s.submission_id)}">Afvis</button>
+      <button data-act="edit" data-id="${esc(s.submission_id)}">${isEditing ? "Luk redigering" : "Rediger"}</button>
+      ${errs.length ? `<span class="hint">Kan ikke godkendes med valideringsfejl. Ret dataene eller afvis.</span>` : ""}
+    </div>` : "";
+  const editForm = isEditing ? `
+    <form class="edit" data-form="${esc(s.submission_id)}">
+      ${FIELDS.map(([k, l, t]) => `<div><label>${l}</label><input name="${k}" type="${t}" ${t === "number" ? 'step="any"' : ""} value="${esc(d[k])}"></div>`).join("")}
+      <div class="full">Når du gemmer, sendes de rettede data ind som en ny indsendelse, som automatisk kontrolleres igen. Den oprindelige indsendelse markeres som afvist, så historikken bevares.</div>
+      <div class="actions full"><button class="primary" type="submit">Gem og send til ny kontrol</button><button type="button" data-act="edit" data-id="${esc(s.submission_id)}">Annuller</button></div>
+    </form>` : "";
+  return `
+  <article class="card">
+    <div class="card-head">
+      <h3>${d.product_name ? esc(d.product_name) : "(produktnavn mangler)"}</h3><span class="sku">${show(d.sku)}</span>
+      <span class="badge s-${esc(s.status)}">${esc(STATUS[s.status] || s.status)}</span>
+      <span class="meta">Opdateret ${fmtTime(s.updated_at)}</span>
+    </div>
+    <div class="grid">
+      <div><span>Leverandør</span>${show(d.supplier_id)}</div>
+      <div><span>Kategori</span>${show(d.category)}</div>
+      <div><span>Materiale</span>${show(d.material)}</div>
+      <div><span>Vægt</span>${d.weight_g != null ? show(d.weight_g) + " g" : "—"}</div>
+      <div><span>H × B × L (cm)</span>${dims}</div>
+      <div><span>Anomaly score</span>${s.anomaly_score != null ? Number(s.anomaly_score).toFixed(3) : "—"}</div>
+    </div>
+    ${reason}${actions}${editForm}
+  </article>`;
+}
+
+// ---------- Handlinger ----------
+document.addEventListener("click", async e => {
+  const tabBtn = e.target.closest("[data-tab]");
+  if (tabBtn) { tab = tabBtn.dataset.tab; editing = null; render(); return; }
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const id = btn.dataset.id, act = btn.dataset.act;
+  if (act === "edit") { editing = editing === id ? null : id; render(); return; }
+  const s = all.find(x => x.submission_id === id);
+  const name = (s && s.product_data && s.product_data.product_name) || "produktet";
+  if (act === "reject" && !confirm(`Afvis ${name}? Produktet sendes ikke videre.`)) return;
+  btn.disabled = true;
+  try {
+    await api(`/submissions/${encodeURIComponent(id)}/${act}`, { method: "POST" });
+    toast(act === "approve" ? `${name} er godkendt og bliver publiceret automatisk.` : `${name} er afvist.`);
+  } catch (err) {
+    toast((err.status === 409 ? "Ikke tilladt: " : "Fejl: ") + err.message);
+  }
+  await load();
+});
+
+document.addEventListener("submit", async e => {
+  const form = e.target.closest("[data-form]");
+  if (!form) return;
+  e.preventDefault();
+  const oldId = form.dataset.form;
+  const data = {};
+  for (const [k, , t] of FIELDS) {
+    const v = form.elements[k].value.trim();
+    data[k] = v === "" ? null : (t === "number" ? Number(v) : v);
+  }
+  form.querySelector("button[type=submit]").disabled = true;
+  try {
+    // 1) Send de rettede data ind som en ny indsendelse (samme endpoint som Swagger: POST /submissions)
+    const created = await api("/submissions", { method: "POST", body: JSON.stringify(data) });
+    // 2) Afvis den oprindelige indsendelse
+    await api(`/submissions/${encodeURIComponent(oldId)}/reject`, { method: "POST" });
+    editing = null;
+    toast("Rettelsen er sendt til ny kontrol.");
+    await load();
+    watch(created.submission_id);
+  } catch (err) {
+    toast("Kunne ikke gemme: " + err.message);
+    form.querySelector("button[type=submit]").disabled = false;
+  }
+});
+
+// Følger den nye indsendelse, mens Event Worker behandler den
+async function watch(id) {
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try {
+      const s = await api(`/submissions/${encodeURIComponent(id)}`);
+      if (!["received", "validating"].includes(s.status)) {
+        toast(`Ny kontrol færdig: ${STATUS[s.status] || s.status}.`);
+        await load();
+        return;
+      }
+    } catch (e) { return; }
+  }
+}
+</script>
+</body>
+</html>
