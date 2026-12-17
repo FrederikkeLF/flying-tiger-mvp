@@ -14,6 +14,14 @@ MVP'en anvender simulerede systemformater og syntetiske produktdata. Der er ikke
 - Supporting Subdomain: Product Data Management
 - Bounded Context: Product Data Quality
 
+## Online demonstration (Azure)
+
+- [Swagger – indsend produktdata](https://flyingtiger-mvp-16778.austriaeast.cloudapp.azure.com/docs)
+- [Medarbejderside – review, godkendelse, afvisning og redigering](https://flyingtiger-mvp-16778.austriaeast.cloudapp.azure.com/medarbejder/)
+- [Health endpoint](https://flyingtiger-mvp-16778.austriaeast.cloudapp.azure.com/health)
+
+Medarbejderkontoen hedder `reviewer`. Adgangskoden udleveres separat og privat til eksaminator og censor; den må ikke committes. Serverens tilgængelighed afhænger af, at Azure-VM'en kører. Lokal installation nedenfor er et alternativ, som ikke kræver serverens adgangskode.
+
 ## Quick Start og installation
 
 ### Forudsætninger
@@ -50,24 +58,9 @@ Windows (PowerShell):
 Copy-Item .env.example .env
 ```
 
-Erstat adgangskode-placeholders med forskellige stærke, lokale adgangskoder. Behold som udgangspunkt følgende konfiguration:
+Udfyld adgangskoderne i [`.env.example`](.env.example) efter kopiering: `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD` og `REVIEW_PASSWORD`. Brug forskellige stærke adgangskoder og ASCII-loginoplysninger til HTTP Basic. Behold øvrige standardværdier, medmindre porte eller adresser ændres. En adgangskode kan genereres med `python -c "import secrets; print(secrets.token_urlsafe(24))"`.
 
-```dotenv
-MYSQL_DATABASE=flying_tiger
-MYSQL_USER=flying_tiger_app
-MYSQL_PASSWORD=your_password_here
-MYSQL_ROOT_PASSWORD=your_root_password_here
-DB_HOST=127.0.0.1
-DB_PORT=3307
-AX_API_URL=http://127.0.0.1:8004
-PRODUCT_TOOL_API_URL=http://127.0.0.1:8005
-REVIEW_USERNAME=employee
-REVIEW_PASSWORD=
-```
-
-Generér en unik medarbejderadgangskode med `python -c "import secrets; print(secrets.token_urlsafe(24))"` og indsæt den i `.env` uden at dele den. Brug ASCII-loginoplysninger til HTTP Basic. Kun API-containeren modtager medarbejderens loginoplysninger. Ved lokal Python-afvikling indlæses `.env` gennem den eksisterende konfiguration.
-
-`.env` må ikke committes. `.env.example` indeholder kun skabelonværdier. Ændringer af adgangskoder i `.env` ændrer ikke automatisk brugernes adgangskoder i en allerede initialiseret MySQL-database.
+`.env` må ikke committes. Ændringer af databaseadgangskoder i filen ændrer ikke automatisk brugerne i en allerede initialiseret MySQL-database.
 
 ### Anbefalet opstart med Docker Compose
 
@@ -215,7 +208,7 @@ flowchart TD
     L -.-> J
 ```
 
-Validering, anomalivurdering og intern publicering aktiveres automatisk af Event Worker. Manuel godkendelse og afvisning simuleres gennem Swagger. De eksisterende manuelle behandlingsendpoints bevares til kontrollerede tests med worker stoppet.
+Validering, anomalivurdering og intern publicering aktiveres automatisk af Event Worker. Manuel godkendelse og afvisning kan foretages via Swagger eller medarbejdersiden på Azure. De eksisterende manuelle behandlingsendpoints bevares til kontrollerede tests med worker stoppet.
 
 ### Anti-Corruption Layer (ACL)
 
@@ -243,6 +236,8 @@ flying-tiger-mvp/
 ├── data/
 ├── models/
 ├── evaluation/                # Syntetisk ML-evaluering og resultater
+├── azure/                     # Caddy og manuel cloud-deployment
+├── ui/                        # Statisk medarbejderside
 ├── tests/
 │   ├── unit/
 │   ├── integration/
@@ -284,7 +279,7 @@ De fire Python-services genbruger ét Python 3.12-slim image og kører som non-r
 
 HTTP Basic Authentication implementeres i `api/security.py` med `require_employee` som FastAPI-dependency. Én konfigureret medarbejderkonto giver adgang til beskyttede funktioner. Brugernavn og adgangskode hentes fra miljøvariabler og sammenlignes med `secrets.compare_digest`. Ugyldige eller manglende loginoplysninger afvises med HTTP 401; manglende konfiguration afvises med HTTP 503 ved et loginforsøg. Der er ikke individuel brugerstyring eller rollehierarki.
 
-Event Worker anvender Application Services direkte og påvirkes ikke af API-adgangskontrollen. HTTP Basic over lokal HTTP er en demonstrationsløsning; ekstern anvendelse kræver HTTPS og yderligere sikkerhedsforanstaltninger.
+Event Worker anvender Application Services direkte og påvirkes ikke af API-adgangskontrollen. HTTP Basic over lokal HTTP er en demonstrationsløsning. Azure anvender HTTPS mellem klient og Caddy; intern servicekommunikation er fortsat HTTP.
 
 | Metode | Endpoint | Formål | Login |
 |---|---|---|---|
@@ -304,6 +299,10 @@ Event Worker anvender Application Services direkte og påvirkes ikke af API-adga
 ### Review-kø
 
 `GET /submissions?status=pending_review` viser indsendelser til manuel gennemgang med produktdata, valideringsfejl og anomaly score. Parameteren anvender domænets `SubmissionStatus` Enum. Uden filter returneres alle indsendelser; uden match returneres en tom liste; ugyldig status giver HTTP 422. Filtrering sker i Python efter hentning fra repositoryet. Ved større datamængder bør filtrering og pagination ske i databasen.
+
+### Medarbejderside
+
+[`ui/index.html`](ui/index.html) er implementeret i HTML, CSS og JavaScript uden separat frontend-framework. Den genbruger de eksisterende API-endpoints og viser produktindsendelser, valideringsfejl, anomaly score og status. Godkendelse og afvisning anvender de eksisterende beskyttede endpoints. Redigering opretter en ny indsendelse og afviser den oprindelige gennem separate API-kald; der er ikke en atomisk redigeringstransaktion eller en eksplicit relation mellem indsendelserne.
 
 ### Eksempel på behandlingsflow i Swagger
 
@@ -395,56 +394,7 @@ MySQL 8.4 fungerer som operationel database (OLTP). Databasen kører i en separa
 | `domain_events` | Historik over registrerede domænehændelser |
 | `product_integrations` | Status, forsøg, fejl og tidsstempler pr. destination |
 
-```mermaid
-erDiagram
-    PRODUCT_SUBMISSIONS ||--o{ VALIDATION_ERRORS : har
-    PRODUCT_SUBMISSIONS ||--o{ DOMAIN_EVENTS : registrerer
-    PRODUCT_SUBMISSIONS ||--o{ PRODUCT_INTEGRATIONS : har
-    PRODUCT_SUBMISSIONS {
-        char submission_id PK
-        varchar sku
-        varchar product_name
-        varchar supplier_id
-        varchar category
-        varchar material
-        double weight_g
-        double height_cm
-        double width_cm
-        double length_cm
-        enum status
-        boolean validation_completed
-        double anomaly_score
-        datetime created_at
-        datetime updated_at
-    }
-    VALIDATION_ERRORS {
-        bigint error_id PK
-        char submission_id FK
-        varchar error_message
-        int error_order
-    }
-    PRODUCT_INTEGRATIONS {
-        char submission_id PK, FK
-        enum destination PK
-        enum status
-        int attempt_count
-        varchar last_error
-        datetime created_at
-        datetime updated_at
-        datetime completed_at
-    }
-    DOMAIN_EVENTS {
-        char event_id PK
-        char submission_id FK
-        varchar event_type
-        datetime occurred_at
-        enum processing_status
-        datetime processed_at
-        int attempt_count
-        varchar last_error
-        datetime next_retry_at
-    }
-```
+Det fulde databaseskema findes i [database/schema.sql](database/schema.sql), med versionsstyrede ændringer i [database/migrations/](database/migrations/).
 
 En produktindsendelse kan have nul eller flere valideringsfejl og Domain Events. Mangelfulde produktattributter kan lagres som NULL, så domænets kvalitetsregler kan identificere fejlene. SKU er ikke unik, da flere indsendelser kan vedrøre samme produkt. Tidsstempler gemmes i UTC.
 
@@ -468,25 +418,7 @@ Event ID er Primary Key og understøtter beskyttelse mod eventdubletter. Hændel
 
 `event_worker.py` fungerer som separat Composition Root. `MySQLEventRepository` implementerer `EventRepository`, `EventProcessor` koordinerer behandling og fejl, og `EventDispatcher` aktiverer registrerede handlers. Handlers genbruger eksisterende Application Services. API og worker kommunikerer indirekte gennem MySQL (Temporal Decoupling).
 
-```mermaid
-flowchart TD
-    A[REST API] --> B[(MySQL: produktdata og events)]
-    B -->|Polling| C[Event Worker]
-    C --> D[Event Processor]
-    D --> E[Event Dispatcher]
-    E --> F[Validation Handler]
-    E --> G[Anomaly Handler]
-    E --> H[Publication Handler]
-    E --> T[Integration Handler]
-    T --> X[AX Mock API]
-    T --> Y[Product Tool Mock API]
-    T --> B
-    F --> I[Application Services]
-    G --> I
-    H --> I
-    I -->|Atomisk lagring af tilstand og nye events| B
-    D -->|Behandlingstilstand| B
-```
+Handlers og deres aktiverende hændelser:
 
 | Hændelse | Handler / handling |
 |---|---|
@@ -536,40 +468,40 @@ RabbitMQ er fravalgt i MVP'en til fordel for den eksisterende persistente databa
 
 ## Analytics og Power BI
 
-Den selvstændige BI-leverance evaluerer datakvalitet, automatisering og integration uden at ændre backend eller ML-model. Syntetiske indsendelser behandles gennem API og worker; data eksporteres fra MySQL til CSV, transformeres i Power Query og modelleres i et Star Schema med DAX-målinger. Opdateringen er manuel, ikke realtidsbaseret.
+BI-leverancen evaluerer datakvalitet, automatisering og integration uden ændringer i backend eller ML-model. Syntetiske indsendelser behandles gennem API og worker; data eksporteres fra MySQL til CSV, transformeres i Power Query og modelleres i et Star Schema med DAX-målinger. Opdateringen er manuel.
 
-```mermaid
-flowchart LR
-    A[Syntetiske indsendelser] --> B[MVP og Event Worker]
-    B --> C[(MySQL)]
-    C --> D[CSV]
-    D --> E[Power Query]
-    E --> F[Star Schema]
-    F --> G[DAX og dashboard]
-```
+| Testscenarie | Antal | Rapporteret resultat |
+|---|---:|---|
+| Normale produkter | 92 | Publiceret og overført |
+| Valideringsfejl | 24 | 14 afvist, 10 afventer review |
+| Kendte anomalier | 24 | 21 identificeret, 3 overset |
+| Midlertidig integrationsfejl | 6 | Overført i andet forsøg |
+| Permanent integrationsfejl | 4 | Dead letter i Product Tool |
 
-| Faktatabel | Granularitet |
-|---|---|
-| FactSubmission | Én række pr. indsendelse (150) |
-| FactErrors | Én række pr. valideringsfejl |
-| FactIntegrations | Én række pr. indsendelse og destination |
+| Faktatabel | Granularitet | Rækker |
+|---|---|---:|
+| FactSubmission | Indsendelse | 150 |
+| FactErrors | Valideringsfejl | 26 |
+| FactIntegrations | Indsendelse og destination | 232 |
 
-Fælles dimensioner for leverandør, kategori og status understøtter filtrering uden direkte relationer mellem faktatabellerne. Tekniske testevents udelades fra almindelige forretnings-KPI'er.
+DimSupplier, DimCategory og DimStatus filtrerer faktatabellerne uden direkte relationer mellem dem. Tekniske testevents udelades fra almindelige forretnings-KPI'er.
 
-| KPI | Resultat i det syntetiske scenarie |
+| KPI | Rapporteret resultat |
 |---|---:|
 | First Pass Yield | 84,0 % (126/150) |
 | Manual Review Rate | 30,0 % (45/150) |
 | Automatic Approval Rate | 90,5 % (105/116 godkendte) |
-| Identificerede kendte anomalier | 21/24 |
+| Integration Success Rate | 98,3 % (228/232) |
+| Dead Letter Rate | 1,7 % (4/232) |
+| Reduktion i manuelle handlinger | 56,7 % (450 til 195) |
 
-AS-IS-sammenligningen bygger på kontrollerede scenarier og antagelser om dobbeltregistrering, ikke observerede besparelser i virksomheden. Integration Success Rate og reduktion i manuelle handlinger fremgår af den endelige rapport og dashboardet; de konkrete værdier er ikke gentaget her, da udkastene anvender forskellige opgørelser.
+AS-IS-sammenligningen forudsætter dobbeltregistrering i AX og Product Tool. Tallene er syntetiske scenarieresultater, ikke observerede besparelser hos Flying Tiger.
 
-Se rapportens kapitel 6 for KPI-definitioner, datagrundlag og dashboard. Analytics-filerne er endnu ikke verificeret på `main`; reproduktion af Power BI-leverancen indgår ikke i backendens CI/CD.
+BI-leverancens planlagte reproduktionsflow er `analytics/generate_bi_data.py` efterfulgt af `analytics/export_bi_data.py`, derefter import i Power BI Desktop. Genereringen fremprovokerer integrationsfejl ved midlertidigt at stoppe Product Tool-mock; brug kun et særskilt udviklings-/testmiljø. Se rapportens kapitel 6 for KPI-definitioner og datagrundlag. Analytics-filerne er endnu ikke tilgængelige/verificeret på main ved denne README-opdatering. Dashboardets reproduktion er ikke verificeret gennem backendens CI/CD.
 
 ## Test og kvalitetssikring
 
-### Afsluttende verificering (14. december 2026)
+### Verificeret backend-release (14. december 2026)
 
 Applikationscommit: `e50c4daa15233506666467c9e6f8be52653b5a4a`. Release-tag: `deploy-staging-v2`.
 
@@ -590,6 +522,21 @@ Verificeret image: `ghcr.io/frederikkelf/flying-tiger-mvp@sha256:4756ff32cacdaa7
 Første CD-forsøg stoppede inden backup og migration, fordi Docker Engine ikke var tilgængelig. Efter opstart af Docker og genregistrering af runneren lykkedes deployment uden ændring af applikationskode.
 
 CI bestod i alt 299 automatiserede tests (294 unit/integration og 5 E2E), med minimumskrav på 85 % statement coverage. Coverage omfatter ikke kodeafvikling i separate E2E-containere. En testadvarsel forhindrede ikke bestået CI.
+
+### Manuel Azure-funktionstest (17. december 2026)
+
+| Test | Resultat |
+|---|---|
+| HTTPS og API-health endpoint | Tilgængeligt |
+| Forkert medarbejderlogin | Afvist |
+| Korrekt medarbejderlogin og produktoversigt | Bestået |
+| AZURE-TEST-001: 15 kg produkt via AX | Konverteret til 15.000 g og placeret i review |
+| AZURE-TEST-001: manuel godkendelse | Bestået |
+| AZURE-TEST-002: manglende materiale og afvisning | Bestået |
+| AZURE-TEST-003: redigering og genindsendelse | Bestået |
+| AZURE-TEST-004: normalt produkt | Automatisk godkendt/publiceret |
+
+Alle otte scenarier er manuelt afprøvet og bekræftet af testpersonen, herunder screenshots af login/produktoversigt og anomalien. De er ikke automatiserede UI-tests og indgår ikke i de 299 backend-tests fra 14. december. Ny installation fra bunden og leveringsbekræftelse fra begge mock-systemer på Azure er ikke særskilt verificeret.
 
 ### Verificerede lokale scenarier
 
@@ -677,60 +624,24 @@ docker compose -p flying-tiger-test -f docker-compose.test.yml down
 
 ### Supplerende lokale tests
 
-Tidligere manuelle og scriptbaserede tests verificerede reconstitution, mapping, transaktioner, rollback ved fault injection og permanent datalagring. Seks tidlige ML-observationer gav fem forventede klassifikationer, og syv manuelle ML-integrationstests bestod. Disse er ikke den afsluttende ML-evaluering.
+Tidligere manuelle og scriptbaserede tests verificerede reconstitution, mapping, transaktioner, rollback ved fault injection og permanent datalagring. Seks tidlige ML-observationer gav fem forventede klassifikationer; syv manuelle ML-integrationstests bestod. De supplerer den afsluttende evaluering.
 
-MySQL skal køre, `.env` skal være konfigureret, dependencies installeret og ML-modellen tilgængelig. Kør fra projektets rod i det virtuelle Python-miljø:
+Med MySQL, model og dependencies tilgængelige og den almindelige worker stoppet kan følgende køres i et separat udviklingsmiljø:
 
 ```bash
 python -m tests.test_mysql_rollback
 python -m tests.test_mysql_integration
-```
-
-Stop den almindelige worker under disse tests for at undgå samtidige statusændringer. Event-testene kræver en tom aktiv event-kø og de lokale testdata (herunder FT-12004). Anvend kun udviklingsdatabasen. Kør:
-
-```bash
 python -m tests.test_event_retry
 python -m tests.test_event_dead_letter
 ```
 
-Testene fremprovokerer bevidst handlerfejl og bevarer tekniske testevents. Kontrollér forudsætningerne i testfilerne før afvikling; de er endnu ikke en selvstændig CI-testpakke.
-
-Rollback-testen anvender en rigtig databaseforbindelse og simulerer en fejl under event-lagring med mocking. Den kontrollerer tilbageførsel af produktindsendelsen, valideringsfejl og hændelser samt bevarelse af ventende events.
-
-Integrationstesten gennemfører modtagelse, validering, faktisk ML-baseret anomalivurdering og hentning gennem en ny Repository-instans. Den opretter en ny syntetisk testindsendelse ved hver afvikling; anvend derfor kun udviklings-/testdatabasen.
-
-Python-syntaks kan kontrolleres med:
-
-```bash
-python -m compileall domain application infrastructure api mock_systems tests main.py event_worker.py
-```
-
-Den udvidede automatiserede testpakke er integreret i GitHub Actions. De scriptbaserede tests supplerer den automatiserede testpakke. Testresultaterne dokumenterer de afprøvede scenarier, ikke fuldstændig testdækning.
+Event-testene kræver tom aktiv event-kø og relevante lokale testdata (FT-12004). De fremprovokerer fejl og bevarer tekniske testevents; kontrollér forudsætningerne i testfilerne. Rollback-testen kontrollerer tilbageførsel af indsendelse, valideringsfejl og events samt bevarelse af ventende events. Integrationstesten opretter en syntetisk indsendelse.
 
 ## CI/CD, deployment og recovery
 
 ### Continuous Integration
 
-Workflowet `.github/workflows/ci.yml` aktiveres ved push til main og feature branches samt ved Pull Requests.
-
-Pipelinen består af to jobs:
-
-1. Tests and Security Scanning
-2. Docker Build and End-to-End Tests
-
-Det andet job er afhængigt af, at det første job gennemføres med succes.
-
-Følgende Quality Gates er implementeret:
-
-- Kompatible dependencies.
-- Gyldig Python-syntaks.
-- Beståede Unit og Integration Tests.
-- Minimum 85 % Statement Coverage.
-- Beståede sikkerhedsscanninger.
-- Vellykket Docker Build.
-- Beståede End-to-End Tests.
-
-Testresultater og coverage-rapporter gemmes som GitHub Actions Artifacts i 14 dage.
+[ci.yml](.github/workflows/ci.yml) kører ved push til main/feature branches og Pull Requests. Første job kontrollerer dependencies, syntaks, unit/integration-tests, mindst 85 % statement coverage og sikkerhed. Andet job bygger Docker-image og gennemfører E2E-tests før publicering på relevante push-events. Testresultater og coverage gemmes som artifacts i 14 dage.
 
 ### Container Registry og versionsstyring
 
@@ -755,6 +666,7 @@ Dette understøtter Traceability og reproducerbar deployment. Automatisk rollbac
 | CI | Midlertidigt GitHub Actions-miljø | API: 8001 |
 | Manuel staging | docker-compose.deploy.yml | API: 8002, AX: 8014, Product Tool: 8015 |
 | Automatiseret staging | docker-compose.deploy.yml | API: 8003, AX: 8014, Product Tool: 8015 |
+| Azure-demomiljø | docker-compose.yml + azure/docker-compose.azure.yml | HTTPS: 443, HTTP: 80 |
 
 Development, Test og Staging anvender separate databaser. Staging henter det publicerede image fra GHCR frem for at bygge applikationen lokalt.
 
@@ -790,7 +702,19 @@ Selve deployment-processen omfatter:
 - API Health Check, autentificeret databasebaseret Smoke Test i API-containeren og kontrol af workerens forbindelse til begge destinationer.
 - Registrering af det deployede image.
 
-Processen demonstrerer Continuous Delivery med manuel release-beslutning og automatiseret deployment. Deployment-miljøet er lokalt og ikke en ekstern cloud-server.
+Processen demonstrerer Continuous Delivery med manuel release-beslutning og automatiseret deployment. Den automatiserede CD er verificeret i lokal staging, ikke på Azure.
+
+### Manuel Azure-deployment
+
+Den separate testserver er en Ubuntu-VM i Azure for Students (Austria East, Standard_B2s_v2). Caddy tilføjes som sjette container, serverer medarbejdersiden og videresender API-trafik med HTTPS udadtil. Opsætningen er ikke integreret i CD-pipelinen.
+
+På en eksisterende Ubuntu-VM med Docker Compose, Git, openssl, DNS og nødvendige netværksporte: klon repositoryet og kør fra projektets rod:
+
+```bash
+bash azure/setup.sh <serverens-dns-navn>
+```
+
+Scriptet opretter ikke selve VM'en. Det genererer særskilte adgangskoder i `.env` ved første opstart og bygger/starter de seks services. Hvis `.env` allerede findes, skal `SITE_ADDRESS` og øvrig konfiguration være korrekt. Se [Azure-vejledningen](azure/README-azure.md) for driftskommandoer. Serverens ejer skal sikre tilgængelighed og privat overdragelse af login; administrationsadgang for øvrige gruppemedlemmer er ikke verificeret.
 
 ### Backup, recovery og manuel rollback
 
@@ -843,21 +767,13 @@ Dette er en lokal udviklingsopsætning og ikke en fuldstændig produktionssikker
 
 ### Afgrænsninger og resterende arbejde
 
-- Produktattributter, systemformater og forretningsregler er projektspecifikke antagelser. Integration er demonstreret mod simulerede AX- og Product Tool-systemer. Virkelige systemintegrationer, sammenligning/sammenlægning og løbende synkronisering er ikke implementeret.
-- ML-modellen er trænet på syntetiske data og er ikke evalueret på virksomhedens faktiske produktdata. Modelfilen skal være tilgængelig ved initialisering af API'et.
-- Validering, anomalivurdering og intern publicering aktiveres automatisk af worker. Manuel gennemgang sker via den beskyttede review-kø i Swagger. Der er én fælles medarbejderkonto, men ingen særskilt brugergrænseflade, individuel medarbejdersporbarhed eller registrering af begrundelse. Offentlige indsendelser og lokale mock-API’er har ikke autentifikation; HTTPS, rate limiting og produktionsmæssig adgangskontrol er ikke implementeret. ProductDataApproved skelner ikke mellem manuel og automatisk godkendelse. Afviste handlingsforsøg registreres ikke som Domain Events, og afvisning sender endnu ikke en besked til leverandøren. Publicering er et internt statusskift, der udløser integration til mock-systemerne; ekstern leveringsstatus registreres separat.
-- Domain Events distribueres gennem database-polling og lokal dispatcher. Ekstern message broker, exactly-once-levering, parallelle workers og automatisk dead-letter-genbehandling er ikke implementeret. Historiske testindsendelser fra før event-lagringen har ikke nødvendigvis en komplet hændelseshistorik.
-- `get_all()` henter hele datasættet uden pagination. Samtidige ændringer af samme indsendelse og produktionsmæssig adgangskontrol er ikke verificeret som del af den nuværende MVP.
-- Den endelige applikation er verificeret lokalt, i CI og ved manuel og automatiseret staging-deployment. Installation på en anden computer afventer dokumentation.
-- Deployment er ikke gennemført på en ekstern cloud-server.
-- Deployment udløses manuelt via Git-tags, hvorefter processen afvikles automatisk.
-- Den midlertidige Self-Hosted Runner kræver manuel registrering og en aktiv Docker Engine.
-- Den separate macOS-bruger reducerer sikkerhedsrisikoen, men udgør ikke fuldstændig sikkerhedsisolering.
-- Datalagring er verificeret ved genskabelse af containere med bevaret datavolumen. Gendannelse af en central MySQL-backup er afprøvet separat; fuld disaster recovery af alle datavolumes er ikke verificeret.
-- API-health check verificerer tilgængelighed. Databaseadgang verificeres separat gennem Smoke Tests. Worker har ikke selvstændig health check.
-- Automatiseret rollback, scanning af Docker Images på OS-niveau og centraliseret produktionsmonitorering er ikke implementeret.
-- Sikkerhedsscanningerne har ikke identificeret kendte sårbarheder, men udgør ikke en fuldstændig sikkerhedsrevision. Database- og medarbejderadgangskoder i det lokale udviklingsmiljø og den manuelle staging-installation er roteret. Dette er ikke en fuldstændig revision af Git-historik eller øvrige credentials.
-- Power BI anvender et separat analytisk datasæt og manuel dataekstraktion. Dashboardets installation og reproduktion er ikke verificeret gennem backendens CI/CD.
+- Syntetiske data og simulerede systemformater: ingen integration til Flying Tigers faktiske systemer, synkronisering eller dokumenteret realiseret besparelse.
+- ML er ikke valideret på virksomhedens data. Ingen automatisk modelovervågning.
+- Én fælles medarbejderkonto; ingen individuelle roller, aktørsporbarhed, begrundelser eller leverandørnotifikationer. Offentlig indsendelse er uden login. Ingen rate limiting; HTTPS afsluttes ved Caddy på Azure, ikke mellem alle services.
+- Database-polling med én worker; ingen parallel behandling, exactly-once-garanti eller automatisk genbehandling af dead letters. Ingen pagination eller verificeret samtidighedskontrol.
+- Automatiseret deployment er afprøvet i lokal staging; Azure er manuelt deployet. Frisk Azure-installation og installation på en anden computer afventer særskilt dokumentation. Azure-adgang og tilgængelighed i eksamensperioden skal sikres.
+- Ingen automatisk rollback, fuld disaster recovery, selvstændig worker-health check, central produktionsmonitorering eller OS-level image scanning. Sikkerhedsscanning er ikke en fuldstændig sikkerhedsrevision.
+- BI anvender manuel eksport og opdatering; reproduktion er ikke dækket af backendens CI/CD.
 
 ## Gruppemedlemmer
 
@@ -869,4 +785,4 @@ Dette er en lokal udviklingsopsætning og ikke en fuldstændig produktionssikker
 
 ## Anvendelse af AI
 
-Generativ AI, herunder ChatGPT, er anvendt som støtteværktøj til kodeudvikling, fejlfinding, faglig sparring, testplanlægning og dokumentation, herunder opdatering af README. AI-forslag er ikke i sig selv dokumentation for korrekthed. Gruppens medlemmer har ansvar for at gennemgå, forstå, teste og kvalitetssikre kode og faglige beslutninger. Konkrete test- og deploymentresultater er dokumenteret i GitHub Actions og lokale testresultater. Rapportens AI-deklaration supplerer denne beskrivelse.
+Generativ AI, herunder ChatGPT og Claude, er anvendt som støtteværktøj til kodeudvikling, fejlfinding, faglig sparring, testplanlægning og dokumentation, herunder opdatering af README. AI-forslag er ikke i sig selv dokumentation for korrekthed. Gruppens medlemmer har ansvar for at gennemgå, forstå, teste og kvalitetssikre kode og faglige beslutninger. Konkrete test- og deploymentresultater er dokumenteret i GitHub Actions og lokale testresultater. Claude er desuden anvendt til BI-scripts, Power Query, DAX og analytics-dokumentation ifølge BI-leverancen. Rapportens AI-deklaration supplerer denne beskrivelse.
