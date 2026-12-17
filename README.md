@@ -468,6 +468,8 @@ RabbitMQ er fravalgt i MVP'en til fordel for den eksisterende persistente databa
 
 ## Analytics og Power BI
 
+[Åbn Power BI-dashboardet](https://app.powerbi.com/links/Ru1BaH4zAH?ctid=9aafd452-b819-40a3-a400-f94ff33b0125&pbi_source=linkShare&bookmarkGuid=9be8f780-b01f-4e7f-b84b-df1b4f29fa96)
+
 BI-leverancen evaluerer datakvalitet, automatisering og integration uden ændringer i backend eller ML-model. Syntetiske indsendelser behandles gennem API og worker; data eksporteres fra MySQL til CSV, transformeres i Power Query og modelleres i et Star Schema med DAX-målinger. Opdateringen er manuel.
 
 | Testscenarie | Antal | Rapporteret resultat |
