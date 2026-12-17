@@ -20,7 +20,7 @@ MVP'en anvender simulerede systemformater og syntetiske produktdata. Der er ikke
 - [Medarbejderside – review, godkendelse, afvisning og redigering](https://flyingtiger-mvp-16778.austriaeast.cloudapp.azure.com/medarbejder/)
 - [Health endpoint](https://flyingtiger-mvp-16778.austriaeast.cloudapp.azure.com/health)
 
-Medarbejderkontoen hedder `reviewer`. Adgangskoden udleveres separat og privat til eksaminator og censor; den må ikke committes. Serverens tilgængelighed afhænger af, at Azure-VM'en kører. Lokal installation nedenfor er et alternativ, som ikke kræver serverens adgangskode.
+Medarbejderkontoen hedder `reviewer`. Adgangskoden fremgår af den afleverede eksamensopgave, som kun gruppen, underviser og censor har adgang til. Den må ikke committes til GitHub. Serverens tilgængelighed afhænger af, at Azure-VM'en kører. Lokal installation nedenfor er et alternativ, som ikke kræver serverens adgangskode.
 
 ## Quick Start og installation
 
@@ -714,7 +714,7 @@ På en eksisterende Ubuntu-VM med Docker Compose, Git, openssl, DNS og nødvendi
 bash azure/setup.sh <serverens-dns-navn>
 ```
 
-Scriptet opretter ikke selve VM'en. Det genererer særskilte adgangskoder i `.env` ved første opstart og bygger/starter de seks services. Hvis `.env` allerede findes, skal `SITE_ADDRESS` og øvrig konfiguration være korrekt. Se [Azure-vejledningen](azure/README-azure.md) for driftskommandoer. Serverens ejer skal sikre tilgængelighed og privat overdragelse af login; administrationsadgang for øvrige gruppemedlemmer er ikke verificeret.
+Scriptet opretter ikke selve VM'en. Det genererer særskilte adgangskoder i `.env` ved første opstart og bygger/starter de seks services. Hvis `.env` allerede findes, skal `SITE_ADDRESS` og øvrig konfiguration være korrekt. Se [Azure-vejledningen](azure/README-azure.md) for driftskommandoer. Serverens ejer skal sikre tilgængelighed; loginoplysninger udleveres via eksamensopgaven, administrationsadgang for øvrige gruppemedlemmer er ikke verificeret.
 
 ### Backup, recovery og manuel rollback
 
